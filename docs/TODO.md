@@ -228,5 +228,13 @@
   3. WAF 拦截大 pack（403 YUNWAF_CLIENT_UNCLASSIFIED）→ CI 用增量提交
      （fetch 远端 master + commit-tree 叠加树），首次部署分批推（每批一个目录）
 - ✅ 容器内 PG 为 17（非 15）：entrypoint 动态检测版本；apt 安装 postgresql-<ver>-pgvector
+- ✅ 真实 LLM 接入（SCNet 国家超算互联网，Anthropic Messages 协议）：
+  - AnthropicCompatProvider（/v1/messages、x-api-key、system 独立、thinking 块过滤、
+    SSE text_delta 流式——data 行由空行结束事件）
+  - 路由各场景主模型 scnet-max，原厂商（glm/qwen/deepseek/doubao）降 fallback；
+    key 未配置自动回退 mock；embedding 仍走 dashscope/mock
+  - 本地真实验证 chat+stream 通过；206 单测全绿
+  - 魔搭空间：密文变量 RA_SCNET_API_KEY + 明文变量 RA_ENABLE_MOCK_LLM=false，
+    重新部署后运行中（启动日志正常）
 - ⬜ 生产上线前：按 docs/security-checklist.md 完成 19 项人工验收；
-  魔搭空间为演示环境（数据不持久、密钥每次随机、mock LLM）
+  魔搭空间为演示环境（数据不持久、密钥每次随机）
