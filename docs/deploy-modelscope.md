@@ -32,7 +32,8 @@
 1. **CI**（`.github/workflows/ci.yml`）：ruff → 单测（覆盖率 ≥50%）→ 护栏回归 → 镜像构建；
 2. **Deploy to ModelScope**（`.github/workflows/deploy-modelscope.yml`）：
    - 把 `deploy/Dockerfile.modelscope` 复制为空间仓库根目录的 `Dockerfile`（魔搭约定）；
-   - 强推到魔搭空间 git 仓库，魔搭自动构建镜像并启动。
+   - 以增量提交（commit-tree 叠加在远端 master 之上）推到魔搭空间默认分支 **master**，
+     魔搭自动构建镜像并启动。增量推送可避开魔搭 WAF 对大 pack 的拦截。
 
 也可以在 Actions 页手动触发（`workflow_dispatch`）。
 
@@ -50,10 +51,12 @@
 
 ```bash
 cp deploy/Dockerfile.modelscope Dockerfile
-git push --force "https://oauth2:<MS_TOKEN>@www.modelscope.cn/studios/<MS_OWNER>/<MS_SPACE>.git" HEAD:refs/heads/main
+git push --force "https://oauth2:<MS_TOKEN>@www.modelscope.cn/studios/<MS_OWNER>/<MS_SPACE>.git" HEAD:refs/heads/master
 ```
 
-> 注意：魔搭 git 认证的用户名固定为 `oauth2`，密码为访问令牌（不要用魔搭用户名做用户名）。
+> 注意：魔搭 git 认证的用户名固定为 `oauth2`，密码为访问令牌；空间构建源为默认分支
+> **master**。大 pack 会被魔搭 WAF 拦截，首次部署建议分批提交（每次一个目录），之后用
+> 增量提交（`git fetch` 远端后 `git commit-tree HEAD^{tree} -p <远端HEAD>`）推送。
 
 ## 故障排查
 
@@ -62,4 +65,5 @@ git push --force "https://oauth2:<MS_TOKEN>@www.modelscope.cn/studios/<MS_OWNER>
 | Actions 报「payments have failed」 | 私有仓库 Actions 受额度限制；仓库已转公开（免费），或到 Billing 修复 |
 | 魔搭构建失败 | 空间页「构建日志」tab 查看；常见为 Dockerfile 路径/端口不对 |
 | 空间访问 502 | 应用须监听 **7860**；检查空间日志中 uvicorn 是否启动 |
-| push 到魔搭 401 | 检查 `MS_TOKEN` 是否有效、`MS_USERNAME` 是否为魔搭用户名 |
+| push 到魔搭 401 | git 认证用户名必须为 `oauth2`（不是魔搭用户名），密码为访问令牌 |
+| push 报 403 `YUNWAF_CLIENT_UNCLASSIFIED` | 魔搭 WAF 拦截大 pack；用增量提交（fetch 远端 + commit-tree 叠加），首次部署分批推 |

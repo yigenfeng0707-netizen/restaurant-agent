@@ -2,13 +2,12 @@ name: Deploy to ModelScope Space
 
 # 推送到 main 自动部署到魔搭创空间（Docker 环境）：
 # 1. 将 deploy/Dockerfile.modelscope 复制为空间仓库根目录 Dockerfile（ModelSpace 约定）；
-# 2. 强推到魔搭空间的 git 仓库，魔搭自动构建镜像并运行（应用监听 7860）。
+# 2. 以增量提交推到魔搭空间默认分支 master，魔搭自动构建镜像并运行（应用监听 7860）。
 #
 # 前置条件（仓库 Secrets 配置）：
-#   MS_USERNAME — 魔搭账号用户名（git 认证用）
-#   MS_TOKEN    — 魔搭访问令牌（modelscope.cn → 账号设置 → 访问令牌）
+#   MS_TOKEN    — 魔搭访问令牌（git 认证用户名固定为 oauth2）
 #   MS_OWNER    — 空间归属（个人空间即用户名）
-#   MS_SPACE    — 空间名（需先在魔搭网页创建「Docker」类型空间，空仓库即可）
+#   MS_SPACE    — 空间名（需先在魔搭网页创建「Docker」类型空间）
 
 on:
   push:
@@ -35,6 +34,14 @@ jobs:
 
       - name: 推送到魔搭空间仓库（触发自动构建）
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "actions@github.com"
           git remote add modelscope \
             "https://oauth2:${{ secrets.MS_TOKEN }}@www.modelscope.cn/studios/${{ secrets.MS_OWNER }}/${{ secrets.MS_SPACE }}.git"
-          git push modelscope HEAD:refs/heads/main --force
+          # 魔搭默认分支为 master（空间以 master 为构建源）；以增量提交叠加在远端
+          # HEAD 之上，避免全量 pack 触发魔搭 WAF 网关拦截（YUNWAF_CLIENT_UNCLASSIFIED）。
+          git fetch modelscope master
+          BASE=$(git rev-parse FETCH_HEAD)
+          NEW=$(git commit-tree 'HEAD^{tree}' -p "$BASE" \
+            -m "deploy: sync from GitHub $(git rev-parse --short HEAD)")
+          git push modelscope ${NEW}:refs/heads/master
