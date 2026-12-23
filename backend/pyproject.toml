@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     # Web 框架
     "fastapi>=0.115,<0.117",
-    "uvicorn[standard]>=0.34,<0.36",
+    "uvicorn[standard]>=0.34,<0.59",
     # 数据层：PostgreSQL(pgvector) + Redis
     "sqlalchemy[asyncio]>=2.0.36,<2.1",
     "asyncpg>=0.30,<0.31",
