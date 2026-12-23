@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     tenant_circuit_breaker_threshold: float = 0.30  # 错误率熔断阈值
     tenant_circuit_breaker_sec: int = 600          # 熔断 10 分钟
 
+    # ---- webhook 消息流控（spec 06 Q1：滑动窗口） ----
+    webhook_msg_limit_per_customer: int = 20  # 同一顾客 60 秒内回调条数上限
+    webhook_msg_window_sec: int = 60
+
     # ---- 消息触达配额（方案 9.3） ----
     wechat_template_daily_limit: int = 200
     sms_daily_limit: int = 20

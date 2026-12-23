@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     BigInteger,
@@ -172,9 +172,10 @@ class Invoice(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    # 评审债务：账单归属订阅（订阅行禁止删除，NO ACTION 兜底）
-    subscription_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("subscriptions.id"), nullable=False
+    # 评审债务：账单归属订阅（订阅行禁止删除，NO ACTION 兜底）；
+    # 可空：加油包独立账单不关联订阅（buy_addon）
+    subscription_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("subscriptions.id"), nullable=True
     )
     invoice_no: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
@@ -184,7 +185,9 @@ class Invoice(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="issued")
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     pdf_url: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
 
     __table_args__ = (
         CheckConstraint("status IN ('issued','paid','void','refunded')", "inv_status_check"),

@@ -115,3 +115,75 @@ async def test_gateway_skips_cache_for_random(monkeypatch):  # type: ignore[no-u
     msgs = [{"role": "user", "content": "今天天气"}]
     await g.chat("customer_chat", 1, 1, msgs, temperature=0.7)
     assert not sink.records or sink.records[-1]["cache_hit"] is False
+
+
+# ---- Q3：配额耗尽冻结非核心场景（spec 06 §1.4）----
+
+
+class _LimitedQuotaGate:
+    """模拟配额 100% 耗尽。"""
+
+    async def get_level(self, tenant_id, store_id, scene):  # type: ignore[no-untyped-def]
+        return "limited"
+
+    async def get_usage(self, tenant_id, store_id):  # type: ignore[no-untyped-def]
+        return 100_000, 100_000
+
+
+async def test_q3_quota_freezes_non_core_scene(monkeypatch):  # type: ignore[no-untyped-def]
+    """Q3：配额 100% 时，非核心场景（marketing_copy=low）直接拒绝、不调用模型。"""
+    monkeypatch.setattr("app.core.redis._redis", fakeredis.aioredis.FakeRedis(decode_responses=True))
+    from app.llm.gateway.client import LLMGateway, QuotaExhaustedError
+
+    g = LLMGateway()
+    g.attach(_LimitedQuotaGate(), _Sink())  # type: ignore[arg-type]
+    with pytest.raises(QuotaExhaustedError):
+        await g.chat("marketing_copy", 1, 1, [{"role": "user", "content": "写文案"}])
+
+
+async def test_q3_quota_keeps_core_scene(monkeypatch):  # type: ignore[no-untyped-def]
+    """Q3：核心场景（customer_chat=high）配额耗尽仍可调用（由编排层降级话术库兜底）。"""
+    monkeypatch.setattr("app.core.redis._redis", fakeredis.aioredis.FakeRedis(decode_responses=True))
+    from app.llm.gateway.client import LLMGateway
+
+    sink = _Sink()
+    g = LLMGateway()
+    g.attach(_LimitedQuotaGate(), sink)  # type: ignore[arg-type]
+    resp = await g.chat("customer_chat", 1, 1, [{"role": "user", "content": "营业时间"}], no_cache=True)
+    assert resp.content
+    assert sink.records  # 计量照常记录
+
+
+async def test_q3_quota_warn_downgrades_model(monkeypatch):  # type: ignore[no-untyped-def]
+    """Q2/Q3 联动：warn（≥80%）水位将降级链切到最低价模型。"""
+
+    class _WarnGate:
+        async def get_level(self, tenant_id, store_id, scene):  # type: ignore[no-untyped-def]
+            return "warn"
+
+        async def get_usage(self, tenant_id, store_id):  # type: ignore[no-untyped-def]
+            return 80_000, 100_000
+
+    monkeypatch.setattr("app.core.redis._redis", fakeredis.aioredis.FakeRedis(decode_responses=True))
+    from app.llm.gateway.client import LLMGateway
+    from app.llm.gateway.providers.registry import MockProvider
+
+    requested: list[str] = []
+    inner = MockProvider()
+
+    class _SpyProvider(MockProvider):  # type: ignore[misc]
+        async def chat(self, req: ChatRequest):  # type: ignore[no-untyped-def]
+            requested.append(req.model)
+            return await inner.chat(req)
+
+    monkeypatch.setattr(
+        "app.llm.gateway.providers.registry.PROVIDER_PROFILES", {}
+    )  # 确保 get_provider 不命中真实 profile
+    monkeypatch.setattr("app.llm.gateway.client.get_provider", lambda name: _SpyProvider())
+
+    g = LLMGateway()
+    g.attach(_WarnGate(), _Sink())  # type: ignore[arg-type]
+    resp = await g.chat("customer_chat", 1, 1, [{"role": "user", "content": "营业时间"}], no_cache=True)
+    assert resp.content
+    # 降级链首选被切到最低价模型（customer_chat 链中 qwen-flash 最低）
+    assert requested and requested[0] == "qwen-flash"

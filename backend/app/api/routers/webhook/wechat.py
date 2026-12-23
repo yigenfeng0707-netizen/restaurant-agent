@@ -87,6 +87,14 @@ async def _handle_text(parsed: dict) -> str:
     platform_msg_id = parsed.get("MsgId", "")
     if not platform_msg_id:
         return ""
+
+    # 限流闸口（验签后、幂等前）：顾客滑窗 + 租户 QPS（spec 06 Q1）
+    from app.api.routers.webhook.ratelimit import check_callback_rate_limit
+
+    limited = await check_callback_rate_limit(tenant_id, store_id, parsed.get("FromUserName", ""))
+    if limited is not None:
+        return limited  # type: ignore[return-value]
+
     idem = f"wechat_mp:{platform_msg_id}"
     if not await check_idempotent(idem, handler="wechat_msg"):
         return ""  # 重复投递：ACK

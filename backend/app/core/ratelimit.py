@@ -3,6 +3,8 @@
 规则：
 - 咨询应答每租户 2 QPS、数据查询每租户 1 QPS；超出进入排队并返回稍后重试。
 - 同一顾客会话 10 分钟内超过 30 轮触发限流（方案 9.2）。
+- 单店单日 500 轮上限（方案 9.2）：超过后编排层转人工，不再调用大模型。
+- webhook 回调按顾客滑动窗口 60 秒 N 条限流（spec 06 Q1：超限 429 + Retry-After）。
 - 全局并发池起步期 32；池满时低优先级任务让位核心链路。
 - 单租户调用错误率超过 30% 自动熔断 10 分钟并告警。
 """
@@ -11,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
+from datetime import UTC, datetime
 
 from redis.asyncio import Redis
 
@@ -51,6 +55,10 @@ class RateLimiter:
     def customer_session_key(self, store_id: int, customer_hash: str) -> str:
         return f"rl:sess:{store_id}:{customer_hash}"
 
+    def store_daily_turn_key(self, store_id: int) -> str:
+        """单店单日轮次计数键（自然日 TTL，跨日自动归零）。"""
+        return f"rl:turn:store:{store_id}:{datetime.now(UTC).strftime('%Y%m%d')}"
+
     async def check_tenant_consult(self, tenant_id: int) -> None:
         await self.check(
             self.tenant_consult_key(tenant_id),
@@ -72,6 +80,45 @@ class RateLimiter:
             settings.customer_session_burst,
             settings.customer_session_window_min * 60,
         )
+
+    async def check_store_daily_turn(self, store_id: int) -> None:
+        """单店单日交互轮数上限（方案 9.2：默认 500 轮）。"""
+        await self.check(
+            self.store_daily_turn_key(store_id),
+            settings.store_daily_turn_limit,
+            86400,
+        )
+
+
+class SlidingWindowLimiter:
+    """精确滑动窗口限流器（spec 06 Q1）：Redis 有序集合按时间戳记条目。
+
+    与固定窗口（RateLimiter.hit）的区别：窗口边界平滑滑动，不存在
+    「窗口切换瞬间双倍流量」问题，适合 webhook 消息流控。
+    """
+
+    def __init__(self, redis: Redis) -> None:
+        self.redis = redis
+
+    async def hit(self, key: str, limit: int, window_sec: int) -> bool:
+        """记录一条并返回是否放行（窗口内已记录条数 <= limit）。"""
+        now = time.time()
+        member = f"{now}:{uuid.uuid4().hex}"
+        pipe = self.redis.pipeline()
+        pipe.zremrangebyscore(key, 0, now - window_sec)
+        pipe.zadd(key, {member: now})
+        pipe.zcard(key)
+        pipe.expire(key, window_sec)
+        _, _, count, _ = await pipe.execute()
+        return count <= limit
+
+    async def retry_after(self, key: str, window_sec: int) -> int:
+        """最早一条出窗口还需多少秒（无记录返回 0）。"""
+        now = time.time()
+        oldest = await self.redis.zrange(key, 0, 0, withscores=True)
+        if not oldest:
+            return 0
+        return max(1, int(oldest[0][1] + window_sec - now))
 
 
 class GlobalConcurrencyPool:

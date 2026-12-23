@@ -29,17 +29,25 @@
 - ✅ Pydantic schemas 骨架
 - ✅ 单测：双租户隔离断言（tests/unit/test_tenant_isolation.py）
 
-## P2 LLM 网关与配额计费 🚧
+## P2 LLM 网关与配额计费 ✅
 
 - ✅ providers：OpenAICompat 基类 + 厂商 profile + MockProvider
 - ✅ router：场景路由表 + 降级链 + 配额联动
 - ✅ cache：知识库版本号缓存键
 - ✅ cost：单价表 + 缓存命中 15% 口径
 - ✅ client：LLMGateway（并发池/降级/计量钩子）
-- ⬜ meter 落库：quota_usage_daily 增量写 + llm_usage_log + 日环比 3 倍告警
-- ⬜ quota_gate：配额水位（ok/warn/degraded/limited）实现（billing 服务）
-- ⬜ 配额重置任务（每月 1 日）；单店 500 轮/顾客 30 轮限流接入
-- ⬜ 单测：路由/降级/计量/缓存（Q1-Q6、B 类计费用例）
+- ✅ meter 落库：quota_usage_daily 增量写 + llm_usage_log + 日环比 3 倍告警
+- ✅ quota_gate：配额水位（ok/warn/degraded/limited）实现（billing 服务）
+- ✅ 配额重置任务（每月 1 日 00:05）；单店 500 轮/顾客 30 轮限流接入
+- ✅ 单测：路由/降级/计量/缓存（Q1-Q6、B 类计费用例）
+  - Q1 滑窗：SlidingWindowLimiter（ZSET 精确滑窗）+ webhook 429+Retry-After +
+    Redis 故障 fail-open；编排层 C5：顾客 30 轮/10 分钟、单店 500 轮/日
+    （超限转人工话术、不调模型）、租户咨询 2 QPS（瞬时拥塞抛回队列重投）
+  - Q3 冻结：配额 100% 时非核心场景（low 优先级）直接拒绝、核心场景继续；
+    warn 水位降级链切最低价模型（qwen-flash 首选断言）
+  - Q4 重置：超配额告警幂等（重跑不重复）、ra:rl:* 清理、未超配额不误伤
+  - B 类计费：订阅周期/试用、加油包 0.05 元/千 tokens（修复两个落库缺陷：
+    invoices.subscription_id 改可空（FK 违规）+ issued_at 补默认值（NOT NULL））
 
 ## P3 Agent 编排 + 护栏 + RAG ✅
 

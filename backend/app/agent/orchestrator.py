@@ -21,7 +21,10 @@ from app.agent.intent import classify
 from app.agent.router import pick
 from app.agent.skills import SkillResult, get_skill
 from app.agent.state import DialogContext, append_turn, load_state, save_tenant_ctx
+from app.core.exceptions import RateLimitedError
 from app.core.logging import get_logger
+from app.core.ratelimit import RateLimiter
+from app.core.redis import get_redis
 from app.core.tenant import TenantContext
 from app.db.session import AsyncSessionFactory
 from app.llm.gateway.client import AllProvidersDownError, QuotaExhaustedError
@@ -73,6 +76,47 @@ def _build_ctx(
         kb_hits=kb_hits,
         fallback_mode=False,
     )
+
+
+# 限流命中时的回复（spec C5：超限不调用大模型，转人工并通知店主）
+_CUSTOMER_LIMIT_REPLY = (
+    "亲，您今天的消息有点多啦，小店回复不过来了～已为您转接人工客服，店主会尽快回复您。"
+)
+_STORE_LIMIT_REPLY = (
+    "亲，本店今日咨询量已达上限，已为您记录并转人工客服，店主会尽快回复您。"
+)
+
+
+async def _check_turn_limits(
+    tenant_id: int, store_id: int, customer_hash: str
+) -> dict[str, str] | None:
+    """C5 限流闸口：顾客 10 分钟 30 轮、单店单日 500 轮、租户咨询 2 QPS。
+
+    - 顾客/单店轮次超限：返回 {reason, reply}，编排层发限流话术转人工；
+    - 租户 QPS 超限：抛出 RateLimitedError，由队列消费侧退避重投（瞬时拥塞不给顾客发话术）；
+    - 计数失败（Redis 故障）：fail-open 放行，避免基础设施抖动阻断顾客消息。
+    """
+    limiter = RateLimiter(get_redis())
+    if customer_hash:
+        try:
+            await limiter.check_customer_session(store_id, customer_hash)
+        except RateLimitedError:
+            return {"reason": "customer_burst", "reply": _CUSTOMER_LIMIT_REPLY}
+        except Exception as e:  # Redis 异常：fail-open
+            logger.warning("顾客会话限流计数失败，放行", store_id=store_id, error=str(e))
+    try:
+        await limiter.check_store_daily_turn(store_id)
+    except RateLimitedError:
+        return {"reason": "store_daily_limit", "reply": _STORE_LIMIT_REPLY}
+    except Exception as e:  # Redis 异常：fail-open
+        logger.warning("单店日轮次限流计数失败，放行", store_id=store_id, error=str(e))
+    try:
+        await limiter.check_tenant_consult(tenant_id)
+    except RateLimitedError:
+        raise  # 瞬时拥塞：交由队列退避重投
+    except Exception as e:  # Redis 异常：fail-open
+        logger.warning("租户 QPS 限流计数失败，放行", tenant_id=tenant_id, error=str(e))
+    return None
 
 
 async def _persist_reply(
@@ -140,6 +184,34 @@ async def handle(msg: dict[str, Any], retriever: Retriever | None = None) -> dic
     # 1. 注入租户上下文
     save_tenant_ctx(tenant_id, store_id, role="owner")
     tenant_ctx: TenantContext | None = TenantContext(tenant_id=tenant_id, store_id=store_id)
+
+    # 1.5 限流（C5）：同一顾客 10 分钟 30 轮 / 单店单日 500 轮，超限不调模型转人工
+    customer_hash = str((msg.get("customer") or {}).get("customer_hash", ""))
+    rate_limited = await _check_turn_limits(tenant_id, store_id, customer_hash)
+    if rate_limited is not None:
+        logger.info("到达限流上限，转人工处理", trace_id=trace_id, reason=rate_limited["reason"])
+        await append_turn(
+            DialogContext(tenant_id=tenant_id, store_id=store_id, session_key=session_key).state_key(),
+            "assistant",
+            rate_limited["reply"],
+        )
+        await _persist_reply(
+            msg, draft_text="", final_text=rate_limited["reply"],
+            guard=GuardResult(blocked=False, final_text="", hit_rules=[], handoff_reason="rate_limited"),
+            skill_result=None, fallback_mode=False,
+        )
+        return {
+            "reply": rate_limited["reply"],
+            "handoff": True,
+            "usage": 0,
+            "trace_id": trace_id,
+            "intent": "rate_limited",
+            "skill": "rate_limited",
+            "guardrail_rules": [],
+            "notify_owner": True,
+            "fallback": False,
+            "rate_limited": rate_limited["reason"],
+        }
 
     # 2. 意图识别（规则优先，模型兜底，异常降级）
     intent_result = await classify(text, tenant_id, store_id)

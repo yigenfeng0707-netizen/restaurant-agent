@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import pytest
+from app.models.quota import QuotaUsage
 from app.service.quota_svc import PLAN_QUOTA, QuotaService
+from sqlalchemy import select
 
 
 @pytest.mark.asyncio
@@ -79,3 +81,74 @@ async def test_q6_cache_hit_recorded(db_session, tenants):
         )
     ).scalar_one()
     assert row.cache_hits == 1
+
+
+# ---- Q4：配额重置任务（spec 06 §1.4：重置幂等、不误伤进行中会话）----
+
+
+@pytest.mark.asyncio
+async def test_q4_quota_reset_idempotent(db_session, tenants, redis_mock):  # type: ignore[no-untyped-def]
+    """Q4：重置任务对超配额门店写告警，重复执行不重复告警。"""
+    from datetime import UTC, datetime
+
+    from app.models.audit import Alert
+    from app.tasks.jobs.quota_reset import run_quota_reset
+
+    t1, s1 = tenants["t1"], tenants["s1"]
+    now = datetime.now(UTC)
+    db_session.add(
+        QuotaUsage(
+            tenant_id=t1.id, store_id=s1.id,
+            period_year=now.year, period_month=now.month,
+            tokens_used=999_999, turns_used=10,
+        )
+    )
+    await db_session.commit()
+
+    r1 = await run_quota_reset()
+    assert r1["over_quota_alerts"] == 1
+    # 幂等：重跑不再重复写 quota_over 告警
+    r2 = await run_quota_reset()
+    assert r2["over_quota_alerts"] == 0
+
+    alerts = (
+        await db_session.execute(
+            select(Alert).where(Alert.store_id == s1.id, Alert.alert_type == "quota_over")
+        )
+    ).scalars().all()
+    assert len(alerts) == 1
+    assert alerts[0].status == "open"
+
+
+@pytest.mark.asyncio
+async def test_q4_quota_reset_clears_rate_limit_keys(db_session, tenants, redis_mock):  # type: ignore[no-untyped-def]
+    """Q4：重置任务清理 Redis 限流计数（ra:rl:*），不影响其他键。"""
+    from app.tasks.jobs.quota_reset import run_quota_reset
+
+    await redis_mock.set("ra:rl:customer:1", "1")
+    await redis_mock.set("ra:other", "1")
+    result = await run_quota_reset()
+    assert result["rl_keys_deleted"] == 1
+    assert await redis_mock.get("ra:rl:customer:1") is None
+    assert await redis_mock.get("ra:other") == "1"
+
+
+@pytest.mark.asyncio
+async def test_q4_quota_reset_no_false_alarm(db_session, tenants, redis_mock):  # type: ignore[no-untyped-def]
+    """Q4：未超配额门店不产生告警（不误伤）。"""
+    from datetime import UTC, datetime
+
+    from app.tasks.jobs.quota_reset import run_quota_reset
+
+    t1, s1 = tenants["t1"], tenants["s1"]
+    now = datetime.now(UTC)
+    db_session.add(
+        QuotaUsage(
+            tenant_id=t1.id, store_id=s1.id,
+            period_year=now.year, period_month=now.month,
+            tokens_used=1_000, turns_used=5,
+        )
+    )
+    await db_session.commit()
+    result = await run_quota_reset()
+    assert result["over_quota_alerts"] == 0

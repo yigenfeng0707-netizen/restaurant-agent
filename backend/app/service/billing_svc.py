@@ -44,12 +44,12 @@ async def create_subscription(tenant_id: int, plan: str, quantity: int = 1, *, t
 
 
 async def buy_addon(tenant_id: int, tokens_k: int) -> Invoice:
-    """购买加油包（0.05 元/千 tokens）。"""
+    """购买加油包（0.05 元/千 tokens）。独立账单，不关联订阅。"""
     async with AsyncSessionFactory() as session:
         amount = ADDON_PRICE_PER_1K * Decimal(tokens_k)
         inv = Invoice(
             tenant_id=tenant_id,
-            subscription_id=0,  # 加油包独立账单，无订阅关联
+            subscription_id=None,  # 加油包独立账单，无订阅关联
             invoice_no=f"ADD-{tenant_id}-{date.today().strftime('%Y%m%d')}-{tokens_k}K",
             period_start=date.today(),
             period_end=date.today(),
