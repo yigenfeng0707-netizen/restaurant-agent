@@ -10,7 +10,7 @@ dependencies = [
     # 数据层：PostgreSQL(pgvector) + Redis
     "sqlalchemy[asyncio]>=2.0.36,<2.1",
     "asyncpg>=0.30,<0.31",
-    "pgvector>=0.3.6,<0.4",
+    "pgvector>=0.3.6,<0.6",
     "alembic>=1.14,<1.16",
     "redis[hiredis]>=5.2,<5.3",
     # 配置与校验
