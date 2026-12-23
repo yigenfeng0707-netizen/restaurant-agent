@@ -84,4 +84,4 @@ jobs:
       - name: 构建生产镜像
         run: docker build -f deploy/Dockerfile -t restaurant-agent:${{ github.sha }} .
       - name: 推送镜像仓库（占位，生产替换为 Registry）
-        run: echo "TODO: docker push registry.example.com/restaurant-agent:${{ github.sha }}"
+        run: echo "TODO docker push registry.example.com/restaurant-agent:${{ github.sha }}"
