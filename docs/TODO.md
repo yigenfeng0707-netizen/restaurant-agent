@@ -207,3 +207,18 @@
 - ✅ 订单链路 E2E（mock 适配器，test 库）：meituan_order_hook 拉取种子订单 →
   orders/order_items 幂等落库（重跑不增）→ customers 建档并写入 phone_mac HMAC 指纹
   （与独立计算一致，customer_hash/phone_mac 三级归一）
+
+## P11 提交与自动部署 ✅
+
+- ✅ GitHub 仓库：yigenfeng0707-netizen/restaurant-agent（公开，Actions 免费额度）
+- ✅ CI 全绿（lint / unit-test+覆盖率 52% / 护栏 101 用例 / 镜像构建）：
+  - 修复 ci.yml YAML 语法（run 未引号标量含冒号）
+  - 修复 setuptools flat-layout 歧义（显式 packages=["app"]）+ Dockerfile builder 补拷 app/
+  - 修复 pytest-asyncio 版本（0.24 不支持 session 级测试 loop → >=1.0）
+  - 修复护栏子集误套全局覆盖率门禁（--no-cov）
+  - ruff 全量清零 3421→0（禁用中文标点歧义规则 RUF001/002/003 + 自动/手工修复）
+- ✅ 魔搭创空间自动部署（.github/workflows/deploy-modelscope.yml）：
+  push main → 复制根 Dockerfile → 强推空间 git 仓库 → 魔搭自动构建
+  （deploy/Dockerfile.modelscope：单容器自包含 PG16+Redis7+web:7860+worker，mock LLM）
+- ⬜ 用户侧一次性配置：创建 Docker 类型空间 + 配置 MS_USERNAME/MS_TOKEN/MS_OWNER/MS_SPACE
+  四个 GitHub Secrets（步骤见 docs/deploy-modelscope.md）
