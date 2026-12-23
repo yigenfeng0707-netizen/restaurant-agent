@@ -36,5 +36,5 @@ jobs:
       - name: 推送到魔搭空间仓库（触发自动构建）
         run: |
           git remote add modelscope \
-            "https://${{ secrets.MS_USERNAME }}:${{ secrets.MS_TOKEN }}@www.modelscope.cn/studios/${{ secrets.MS_OWNER }}/${{ secrets.MS_SPACE }}.git"
-          git push modelscope HEAD:main --force
+            "https://oauth2:${{ secrets.MS_TOKEN }}@www.modelscope.cn/studios/${{ secrets.MS_OWNER }}/${{ secrets.MS_SPACE }}.git"
+          git push modelscope HEAD:refs/heads/main --force

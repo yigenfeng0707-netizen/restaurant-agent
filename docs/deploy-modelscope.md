@@ -21,8 +21,7 @@
 
 | Secret 名 | 值 |
 |---|---|
-| `MS_USERNAME` | 魔搭账号用户名（git 认证用） |
-| `MS_TOKEN` | 上一步创建的访问令牌 |
+| `MS_TOKEN` | 上一步创建的访问令牌（git 认证用户名固定为 `oauth2`） |
 | `MS_OWNER` | 空间归属（个人空间 = 用户名） |
 | `MS_SPACE` | 空间名（如 `restaurant-agent`） |
 
@@ -51,8 +50,10 @@
 
 ```bash
 cp deploy/Dockerfile.modelscope Dockerfile
-git push --force "https://<MS_USERNAME>:<MS_TOKEN>@www.modelscope.cn/spaces/<MS_OWNER>/<MS_SPACE>.git" HEAD:main
+git push --force "https://oauth2:<MS_TOKEN>@www.modelscope.cn/studios/<MS_OWNER>/<MS_SPACE>.git" HEAD:refs/heads/main
 ```
+
+> 注意：魔搭 git 认证的用户名固定为 `oauth2`，密码为访问令牌（不要用魔搭用户名做用户名）。
 
 ## 故障排查
 
