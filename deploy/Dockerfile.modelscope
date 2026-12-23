@@ -14,10 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl postgresql redis-server \
     && rm -rf /var/lib/apt/lists/*
 
-COPY backend/pyproject.toml /tmp/pyproject.toml
-RUN pip install --upgrade pip && pip install /tmp/pyproject.toml
-
 COPY backend/ ./
+RUN pip install --upgrade pip && pip install .
 
 COPY deploy/entrypoint.modelscope.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
