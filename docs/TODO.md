@@ -218,7 +218,15 @@
   - 修复护栏子集误套全局覆盖率门禁（--no-cov）
   - ruff 全量清零 3421→0（禁用中文标点歧义规则 RUF001/002/003 + 自动/手工修复）
 - ✅ 魔搭创空间自动部署（.github/workflows/deploy-modelscope.yml）：
-  push main → 复制根 Dockerfile → 强推空间 git 仓库 → 魔搭自动构建
-  （deploy/Dockerfile.modelscope：单容器自包含 PG16+Redis7+web:7860+worker，mock LLM）
-- ⬜ 用户侧一次性配置：创建 Docker 类型空间 + 配置 MS_USERNAME/MS_TOKEN/MS_OWNER/MS_SPACE
-  四个 GitHub Secrets（步骤见 docs/deploy-modelscope.md）
+  push main → 复制根 Dockerfile → 增量提交推空间默认分支 master → 魔搭自动构建
+  （deploy/Dockerfile.modelscope：单容器自包含 PG17+pgvector+Redis7+web:7860+worker，mock LLM）
+- ✅ 空间已创建并部署成功：gsym236998/restaurant-agent（公开、docker 框架、免费 CPU 2v/8G、
+  监听 7860），应用「运行中」，根路径返回 `{"app":"restaurant-agent","version":"0.1.0"}`
+- ✅ 部署链路三个非显然陷阱（已固化到 workflow/文档）：
+  1. git HTTP 认证用户名固定为 `oauth2`（用魔搭用户名会 401）；
+  2. 构建源是默认分支 **master**（推 main 不触发构建）；
+  3. WAF 拦截大 pack（403 YUNWAF_CLIENT_UNCLASSIFIED）→ CI 用增量提交
+     （fetch 远端 master + commit-tree 叠加树），首次部署分批推（每批一个目录）
+- ✅ 容器内 PG 为 17（非 15）：entrypoint 动态检测版本；apt 安装 postgresql-<ver>-pgvector
+- ⬜ 生产上线前：按 docs/security-checklist.md 完成 19 项人工验收；
+  魔搭空间为演示环境（数据不持久、密钥每次随机、mock LLM）
