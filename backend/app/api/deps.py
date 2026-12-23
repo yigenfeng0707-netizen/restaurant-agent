@@ -37,11 +37,12 @@ class Principal:
     def has(self, perm: str) -> bool:
         # scope 命名空间隔离：
         # - 2FA challenge 是一次性绑定/登录中间态，绝不可当作访问令牌
-        # - miniapp 令牌仅允许只读类权限，禁访管理接口
+        # - miniapp 令牌是设备级（sub=mini:xxx），权限与 role 无关：只允许门店端
+        #   只读类接口 + 备货反馈，禁访管理接口
         if self.scope == "2fa":
             return False
-        if self.scope == "tenant_miniapp" and perm not in ("session:read", "ticket:read", "kb:read"):
-            return False
+        if self.scope == "tenant_miniapp":
+            return perm in ("tenant:read", "session:read", "ticket:read", "kb:read", "forecast:write")
         return "*" in self.perms or perm in self.perms
 
     def to_tenant_context(self) -> TenantContext | None:

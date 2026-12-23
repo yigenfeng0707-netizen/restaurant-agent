@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>餐饮小门店智能体 — 管理后台</title>
+<style>
+:root{--bg:#f5f6fa;--card:#fff;--ink:#1f2430;--muted:#7a8194;--line:#e4e7ef;--pri:#4f6ef2;--ok:#2e9e6b;--warn:#d98a2b;--bad:#d64545}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
+button{cursor:pointer;font:inherit;border:0;border-radius:6px;background:var(--pri);color:#fff;padding:7px 16px}
+button.ghost{background:#fff;color:var(--pri);border:1px solid var(--pri)}
+input,select,textarea{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);width:100%}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+/* 登录 */
+#login{max-width:360px;margin:12vh auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px}
+#login h1{font-size:18px;margin-bottom:4px}
+#login .sub{color:var(--muted);font-size:12px;margin-bottom:14px}
+/* 布局 */
+#app{display:none;min-height:100vh}
+#top{display:flex;align-items:center;gap:14px;background:#181c27;color:#fff;padding:0 20px;height:52px;position:sticky;top:0;z-index:5}
+#top b{font-size:15px}
+#top .sp{flex:1}
+#top .who{font-size:12px;color:#aab}
+#main{display:flex}
+#nav{width:180px;background:var(--card);border-right:1px solid var(--line);padding:12px 0;min-height:calc(100vh - 52px)}
+#nav a{display:block;padding:10px 20px;color:var(--ink);text-decoration:none;font-size:13px;border-left:3px solid transparent}
+#nav a.on{border-left-color:var(--pri);color:var(--pri);background:#f0f3ff}
+#body{flex:1;padding:20px;max-width:1100px}
+h2{font-size:16px;margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:500}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#eef1f8;color:var(--muted)}
+.tag.ok{background:#e6f5ee;color:var(--ok)}.tag.warn{background:#fbf1e2;color:var(--warn)}.tag.bad{background:#fdecec;color:var(--bad)}
+.row{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.row>div{flex:1;min-width:140px}
+.msg{padding:8px 12px;border-radius:6px;margin:10px 0;font-size:13px;display:none}
+.msg.err{display:block;background:#fdecec;color:var(--bad)}
+.msg.ok{display:block;background:#e6f5ee;color:var(--ok)}
+.empty{color:var(--muted);text-align:center;padding:24px}
+.bar{height:8px;background:#eef1f8;border-radius:4px;overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--pri)}
+.pct{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+
+<div id="login">
+  <h1>餐饮小门店智能体</h1>
+  <div class="sub">管理后台 · 账号密码登录</div>
+  <label>登录名（phone_mac）</label><input id="lg-user" value="admin" autocomplete="username">
+  <label>密码</label><input id="lg-pass" type="password" value="admin123" autocomplete="current-password">
+  <div id="lg-totp-wrap" style="display:none"><label>2FA 动态码（TOTP）</label><input id="lg-totp" inputmode="numeric" placeholder="6 位动态码"></div>
+  <div id="lg-bind" style="display:none">
+    <div class="msg ok" style="display:block">首次登录需绑定 2FA：请将下方密钥添加到验证器 App（如 Google Authenticator），再输入动态码完成绑定。</div>
+    <label>密钥（Base32）</label><input id="lg-secret" readonly>
+    <label>动态码</label><input id="lg-bind-code" inputmode="numeric" placeholder="6 位动态码">
+    <button id="lg-bind-btn" style="width:100%;margin-top:12px" class="ghost">确认绑定</button>
+  </div>
+  <div id="lg-msg" class="msg"></div>
+  <button id="lg-btn" style="width:100%;margin-top:16px">登 录</button>
+</div>
+
+<div id="app">
+  <div id="top"><b>餐饮小门店智能体 · 管理后台</b><span class="sp"></span><span class="who" id="who"></span><button class="ghost" style="color:#fff;border-color:#555" id="logout">退出</button></div>
+  <div id="main">
+    <div id="nav">
+      <a data-p="tenant" class="on">租户与门店</a>
+      <a data-p="kb">知识库</a>
+      <a data-p="script">话术库</a>
+      <a data-p="quota">配额面板</a>
+      <a data-p="cost">成本报表</a>
+      <a data-p="audit">审计日志</a>
+      <a data-p="gray">灰度门店</a>
+    </div>
+    <div id="body"></div>
+  </div>
+</div>
+
+<script>
+const API = "/api/v1/admin";
+let TOKEN = sessionStorage.getItem("ra_token") || "";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(path, opts = {}) {
+  const headers = {"Content-Type": "application/json", ...(opts.headers || {})};
+  if (TOKEN) headers.Authorization = "Bearer " + TOKEN;
+  const resp = await fetch(API + path, {...opts, headers});
+  if (resp.status === 401) { showLogin(); throw new Error("登录已过期"); }
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.detail || data.message || JSON.stringify(data));
+  return data;
+}
+function msg(sel, text, ok = false) { const el = $(sel); el.className = "msg " + (ok ? "ok" : "err"); el.textContent = text; }
+
+/* ---------- 登录 ---------- */
+let PENDING_BIND = null;  // {challenge, secret}
+$("#lg-btn").onclick = async () => {
+  const body = {phone_mac: $("#lg-user").value.trim(), password: $("#lg-pass").value};
+  const totp = $("#lg-totp").value.trim();
+  if (totp) body.totp = totp;
+  try {
+    const r = await fetch(API + "/auth/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "登录失败");
+    if (d.status === "bind_totp_required") {
+      // 首次登录：展示密钥 → 输入动态码绑定
+      PENDING_BIND = {challenge: d.challenge, secret: d.totp_secret};
+      $("#lg-secret").value = d.totp_secret;
+      $("#lg-bind").style.display = "block";
+      msg("#lg-msg", "", true);
+      return;
+    }
+    if (d.status === "2fa_required") {
+      sessionStorage.setItem("ra_challenge", d.challenge);
+      $("#lg-totp-wrap").style.display = "block";
+      msg("#lg-msg", "该账号已启用 2FA，请输入动态码", true);
+      return;
+    }
+    if (!d.access_token) throw new Error("响应缺少令牌");
+    sessionStorage.setItem("ra_token", d.access_token);
+    TOKEN = d.access_token;
+    enter();
+  } catch (e) { msg("#lg-msg", e.message); }
+};
+$("#lg-bind-btn").onclick = async () => {
+  try {
+    const r = await fetch(API + "/auth/2fa/bind", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({challenge: PENDING_BIND.challenge, totp: $("#lg-bind-code").value.trim()})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "绑定失败");
+    msg("#lg-msg", "2FA 绑定成功，请输入动态码重新登录", true);
+    $("#lg-bind").style.display = "none";
+    $("#lg-totp-wrap").style.display = "block";
+    PENDING_BIND = null;
+  } catch (e) { msg("#lg-msg", e.message); }
+};
+$("#lg-pass").addEventListener("keydown", e => { if (e.key === "Enter") $("#lg-btn").click(); });
+$("#logout").onclick = () => { sessionStorage.clear(); TOKEN = ""; showLogin(); };
+
+function showLogin() { $("#login").style.display = "block"; $("#app").style.display = "none"; }
+async function enter() {
+  $("#login").style.display = "none"; $("#app").style.display = "block";
+  try { const me = await api("/auth/me"); $("#who").textContent = me.name || me.phone_mac || "已登录"; } catch { $("#who").textContent = "已登录"; }
+  nav("tenant");
+}
+
+/* ---------- 页签 ---------- */
+document.querySelectorAll("#nav a").forEach(a => a.onclick = () => nav(a.dataset.p));
+function nav(p) {
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.p === p));
+  ({tenant: pgTenant, kb: pgKb, script: pgScript, quota: pgQuota, cost: pgCost, audit: pgAudit, gray: pgGray})[p]();
+}
+
+/* ---------- 租户与门店 ---------- */
+async function pgTenant() {
+  $("#body").innerHTML = `<h2>租户与门店</h2>
+  <div class="card"><div class="row">
+    <div><label>租户名称</label><input id="t-name" placeholder="如：老王餐饮"></div>
+    <div><label>套餐</label><select id="t-plan"><option value="basic">basic</option><option value="pro">pro</option><option value="custom">custom</option></select></div>
+    <div style="flex:0"><button id="t-create">创建租户</button></div>
+  </div><div id="t-msg" class="msg"></div></div>
+  <div class="card"><h2 style="font-size:14px">租户列表</h2><div id="t-list" class="empty">加载中…</div></div>
+  <div class="card"><h2 style="font-size:14px">门店</h2><div class="row">
+    <div><label>租户 ID</label><input id="s-tenant" type="number" value="1"></div>
+    <div><label>门店名称</label><input id="s-name" placeholder="如：中山路店"></div>
+    <div style="flex:0"><button id="s-create">注册门店</button></div>
+  </div><div id="s-msg" class="msg"></div><div id="s-list" class="empty">输入租户 ID 查询</div></div>`;
+  const load = async () => {
+    try {
+      const d = await api("/tenants");
+      $("#t-list").innerHTML = d.items.length ? `<table><tr><th>ID</th><th>名称</th><th>套餐</th><th>状态</th><th>门店数</th><th>月配额</th></tr>${
+        d.items.map(t => `<tr><td>${t.id}</td><td>${esc(t.name)}</td><td><span class="tag">${esc(t.plan)}</span></td><td><span class="tag ${t.status === "active" ? "ok" : ""}">${esc(t.status)}</span></td><td>${t.store_count}</td><td>${t.quota_tokens_month}</td></tr>`).join("")}</table>` : "暂无租户";
+    } catch (e) { $("#t-list").textContent = e.message; }
+  };
+  $("#t-create").onclick = async () => {
+    try { const d = await api("/tenants", {method: "POST", body: JSON.stringify({name: $("#t-name").value.trim(), plan: $("#t-plan").value})});
+      msg("#t-msg", "已创建租户 ID " + d.tenant_id, true); load(); } catch (e) { msg("#t-msg", e.message); }
+  };
+  $("#s-create").onclick = async () => {
+    try { const d = await api(`/tenants/${$("#s-tenant").value}/stores`, {method: "POST", body: JSON.stringify({name: $("#s-name").value.trim())});
+      msg("#s-msg", `已注册门店 ID ${d.store_id}；适配步骤：${d.adapt_steps.join(" → ")}`, true); loadStores(); } catch (e) { msg("#s-msg", e.message); }
+  };
+  const loadStores = async () => {
+    try { const d = await api(`/tenants/${$("#s-tenant").value}/stores`);
+      $("#s-list").innerHTML = d.items.length ? `<table><tr><th>ID</th><th>门店</th><th>状态</th></tr>${d.items.map(s => `<tr><td>${s.id}</td><td>${esc(s.name)}</td><td><span class="tag ${s.status === "active" ? "ok" : ""}">${esc(s.status)}</span></td></tr>`).join("")}</table>` : "该租户暂无门店";
+    } catch (e) { $("#s-list").textContent = e.message; }
+  };
+  $("#s-tenant").onchange = loadStores;
+  load();
+}
+
+/* ---------- 知识库 ---------- */
+async function pgKb() {
+  $("#body").innerHTML = `<h2>知识库</h2>
+  <div class="card"><div class="row">
+    <div><label>门店 ID</label><input id="k-store" type="number" value="1"></div>
+    <div><label>文档类型</label><select id="k-type"><option value="menu">menu 菜单</option><option value="faq">faq 问答</option><option value="policy">policy 政策</option></select></div>
+    <div><label>标题</label><input id="k-title" placeholder="文档标题"></div>
+    <div style="flex:0"><button id="k-create">新增草稿</button></div>
+  </div><div id="k-msg" class="msg"></div></div>
+  <div class="card"><h2 style="font-size:14px">模板化导入（单店适配）</h2>
+    <label>内容（粘贴菜单/FAQ 文本）</label><textarea id="k-content" rows="5" placeholder="招牌菜：xxx&#10;营业时间：…"></textarea>
+    <div style="margin-top:8px"><button id="k-import" class="ghost">导入并构建索引</button></div>
+    <div id="k-msg2" class="msg"></div></div>
+  <div class="card"><h2 style="font-size:14px">文档列表</h2><div id="k-list" class="empty">加载中…</div></div>`;
+  const load = async () => {
+    try { const d = await api("/kb/docs");
+      $("#k-list").innerHTML = d.items.length ? `<table><tr><th>ID</th><th>门店</th><th>标题</th><th>类型</th><th>状态</th><th>版本</th><th>更新时间</th><th></th></tr>${
+        d.items.map(x => `<tr><td>${x.id}</td><td>${x.store_id}</td><td>${esc(x.title)}</td><td><span class="tag">${esc(x.doc_type)}</span></td><td><span class="tag ${x.status === "published" ? "ok" : ""}">${esc(x.status)}</span></td><td>${x.current_version_id ?? "-"}</td><td>${esc(x.updated_at)}</td><td>${x.current_version_id ? `<button class="ghost" data-rid="${x.id}" style="padding:2px 8px">回滚</button>` : ""}</td></tr>`).join("")}</table>` : "暂无文档";
+      $("#k-list").querySelectorAll("[data-rid]").forEach(b => b.onclick = async () => {
+        const ver = prompt("回滚到版本 ID："); if (!ver) return;
+        try { await api(`/kb/docs/${b.dataset.rid}/rollback`, {method: "POST", body: JSON.stringify({version_id: Number(ver)})}); load(); } catch (e) { alert(e.message); }
+      });
+    } catch (e) { $("#k-list").textContent = e.message; }
+  };
+  $("#k-create").onclick = async () => {
+    try { const d = await api("/kb/docs", {method: "POST", body: JSON.stringify({store_id: Number($("#k-store").value), doc_type: $("#k-type").value, title: $("#k-title").value.trim()})});
+      msg("#k-msg", "草稿已创建 ID " + d.doc_id, true); load(); } catch (e) { msg("#k-msg", e.message); }
+  };
+  $("#k-import").onclick = async () => {
+    try { const d = await api("/kb/import", {method: "POST", body: JSON.stringify({store_id: Number($("#k-store").value), doc_type: $("#k-type").value, content: $("#k-content").value})});
+      msg("#k-msg2", "导入完成：" + JSON.stringify(d), true); load(); } catch (e) { msg("#k-msg2", e.message); }
+  };
+  load();
+}
+
+/* ---------- 话术库 ---------- */
+async function pgScript() {
+  $("#body").innerHTML = `<h2>话术库</h2>
+  <div class="card"><div class="row">
+    <div><label>门店 ID</label><input id="sc-store" type="number" value="1"></div>
+    <div><label>场景</label><select id="sc-scene"><option>price</option><option>compensation</option><option>hours</option><option>address</option><option>refund</option></select></div>
+    <div><label>触发词（逗号分隔）</label><input id="sc-keys" placeholder="多少钱,价格"></div>
+    <div><label>内容</label><input id="sc-content" placeholder="标准答复"></div>
+    <div style="flex:0"><button id="sc-create">新增</button></div>
+  </div><div id="sc-msg" class="msg"></div></div>
+  <div class="card"><div id="sc-list" class="empty">加载中…</div></div>`;
+  const load = async () => {
+    try { const d = await api(`/scripts?store_id=${$("#sc-store").value || 1}`);
+      $("#sc-list").innerHTML = d.items.length ? `<table><tr><th>ID</th><th>场景</th><th>内容</th><th>版本</th></tr>${d.items.map(s => `<tr><td>${s.id}</td><td><span class="tag">${esc(s.scene)}</span></td><td>${esc(s.content)}</td><td>v${s.version_no}</td></tr>`).join("")}</table>` : "该门店暂无话术";
+    } catch (e) { $("#sc-list").textContent = e.message; }
+  };
+  $("#sc-create").onclick = async () => {
+    try { await api("/scripts", {method: "POST", body: JSON.stringify({
+      store_id: Number($("#sc-store").value), scene: $("#sc-scene").value,
+      trigger_keys: $("#sc-keys").value.split(/[,，]/).map(s => s.trim()).filter(Boolean),
+      content: $("#sc-content").value.trim()})});
+      msg("#sc-msg", "已新增", true); load(); } catch (e) { msg("#sc-msg", e.message); }
+  };
+  $("#sc-store").onchange = load;
+  load();
+}
+
+/* ---------- 配额 ---------- */
+async function pgQuota() {
+  $("#body").innerHTML = `<h2>配额面板</h2>
+  <div class="card"><div class="row">
+    <div><label>租户 ID</label><input id="q-tenant" type="number" value="1"></div>
+    <div style="flex:0"><button id="q-load">查询</button></div>
+  </div><div id="q-msg" class="msg"></div></div>
+  <div class="card" id="q-out" class="empty">输入租户 ID 查询</div>`;
+  const load = async () => {
+    try { const d = await api(`/quota/${$("#q-tenant").value}`);
+      $("#q-out").innerHTML = `<p>套餐：<span class="tag">${esc(d.plan)}</span>　月配额 ${d.quota_tokens} tokens　已用 <b>${d.total_used}</b>　重置：${esc(d.reset_at)}</p>
+      ${d.stores.length ? `<table><tr><th>门店</th><th>已用</th><th>上限</th><th>水位</th></tr>${d.stores.map(s => `<tr><td>${s.store_id}</td><td>${s.used}</td><td>${s.limit}</td><td><div class="bar"><i style="width:${Math.min(100, s.used_pct * 100)}%"></i></div><span class="pct">${(s.used_pct * 100).toFixed(1)}%</span></td></tr>`).join("")}</table>` : "该租户暂无门店"}<div style="margin-top:10px"><button class="ghost" id="q-adj">手动调整配额</button></div>`;
+      $("#q-adj").onclick = async () => {
+        const store_id = prompt("门店 ID："); if (!store_id) return;
+        const limit = prompt("新上限（tokens/日）："); if (!limit) return;
+        try { await api(`/quota/${$("#q-tenant").value}`, {method: "PATCH", body: JSON.stringify({store_id: Number(store_id), daily_limit: Number(limit)})}); load(); } catch (e) { alert(e.message); }
+      };
+    } catch (e) { $("#q-out").textContent = e.message; }
+  };
+  $("#q-load").onclick = load; load();
+}
+
+/* ---------- 成本报表 ---------- */
+async function pgCost() {
+  const today = new Date().toISOString().slice(0, 10);
+  $("#body").innerHTML = `<h2>成本报表（日粒度）</h2>
+  <div class="card"><div class="row">
+    <div><label>日期</label><input id="c-date" type="date" value="${today}"></div>
+    <div style="flex:0"><button id="c-load">查询</button></div>
+  </div></div><div class="card" id="c-out" class="empty">选择日期查询</div>`;
+  const load = async () => {
+    try { const d = await api(`/reports/cost?date_from=${$("#c-date").value}`);
+      $("#c-out").innerHTML = `<pre style="white-space:pre-wrap;font-size:12px">${esc(JSON.stringify(d, null, 2))}</pre>`;
+    } catch (e) { $("#c-out").textContent = e.message; }
+  };
+  $("#c-load").onclick = load; load();
+}
+
+/* ---------- 审计 ---------- */
+async function pgAudit() {
+  $("#body").innerHTML = `<h2>审计日志（保留 180 天）</h2>
+  <div class="card"><div class="row">
+    <div><label>动作过滤</label><input id="a-action" placeholder="如 auth.login_fail"></div>
+    <div><label>条数</label><input id="a-limit" type="number" value="50"></div>
+    <div style="flex:0"><button id="a-load">查询</button></div>
+  </div></div><div class="card" id="a-out" class="empty">加载中…</div>`;
+  const load = async () => {
+    try { const action = $("#a-action").value.trim();
+      const d = await api(`/audit/logs?limit=${$("#a-limit").value || 50}${action ? "&action=" + encodeURIComponent(action) : ""}`);
+      $("#a-out").innerHTML = d.items.length ? `<table><tr><th>ID</th><th>动作</th><th>资源</th><th>操作者</th><th>时间</th></tr>${d.items.map(x => `<tr><td>${x.id}</td><td><span class="tag">${esc(x.action)}</span></td><td>${esc(x.resource)}</td><td>${esc(x.actor_type)}#${x.actor_id}</td><td>${esc(x.created_at)}</td></tr>`).join("")}</table>` : "暂无记录";
+    } catch (e) { $("#a-out").textContent = e.message; }
+  };
+  $("#a-load").onclick = load; load();
+}
+
+/* ---------- 灰度 ---------- */
+async function pgGray() {
+  $("#body").innerHTML = `<h2>灰度种子门店</h2>
+  <div class="card"><label>门店 ID（逗号分隔）</label><input id="g-stores" placeholder="1,2,3">
+  <div style="margin-top:10px"><button id="g-save">保存</button> <button id="g-refresh" class="ghost">刷新</button></div>
+  <div id="g-msg" class="msg"></div></div>`;
+  const load = async () => {
+    try { const d = await api("/gray/stores"); $("#g-stores").value = d.store_ids.join(","); } catch (e) { msg("#g-msg", e.message); }
+  };
+  $("#g-save").onclick = async () => {
+    try { await api("/gray/stores", {method: "POST", body: JSON.stringify({store_ids: $("#g-stores").value.split(/[,，]/).map(s => Number(s.trim())).filter(Boolean)})});
+      msg("#g-msg", "已保存", true); } catch (e) { msg("#g-msg", e.message); }
+  };
+  $("#g-refresh").onclick = load; load();
+}
+
+/* 启动 */
+if (TOKEN) enter(); else showLogin();
+</script>
+</body>
+</html>

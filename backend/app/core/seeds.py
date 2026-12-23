@@ -106,14 +106,28 @@ async def seed_scripts(session, tenant_id: int = 1, store_id: int = 1) -> None: 
         )
 
 
+async def seed_admin_user(session) -> None:
+    """种子平台管理员（dev/staging 演示账密 admin/admin123；生产须改密并启用 2FA）。"""
+    from app.core.security import hash_password
+    from app.models.tenant import User
+
+    existing = await session.execute(pg_insert(User).values(
+        tenant_id=1, user_type="admin", name="平台管理员",
+        phone_mac="admin", password_hash=hash_password("admin123"),
+    ).on_conflict_do_nothing())
+    if existing.rowcount:
+        print("[seed] 已创建演示管理员 admin/admin123")
+
+
 async def run() -> None:
     async with AsyncSessionFactory() as session:
         await seed_llm_routes(session)
         await seed_intent_rules(session)
         await seed_guardrail_rules(session)
         await seed_scripts(session)
+        await seed_admin_user(session)
         await session.commit()
-        print("[seed] 种子数据完成（路由 7 / 护栏 6 / 意图 7 / 话术 4）")
+        print("[seed] 种子数据完成（路由 7 / 护栏 6 / 意图 7 / 话术 4 / 管理员 1）")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>门店助手</title>
+<style>
+:root{--ink:#22262e;--muted:#8a90a0;--line:#e8eaf1;--pri:#4f6ef2;--ok:#2e9e6b;--warn:#d98a2b;--bad:#d64545;--card:#fff}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:15px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f4f5f9;color:var(--ink);max-width:520px;margin:0 auto;min-height:100vh}
+button{cursor:pointer;font:inherit;border:0;border-radius:8px;background:var(--pri);color:#fff;padding:10px 18px;width:100%}
+button.ghost{background:#fff;color:var(--pri);border:1px solid var(--pri)}
+input,select{font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:8px;width:100%;background:#fff;color:var(--ink)}
+label{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
+/* 登录 */
+#login{padding:60px 26px}
+#login h1{font-size:22px;margin-bottom:6px}
+#login .sub{color:var(--muted);font-size:13px;margin-bottom:24px}
+/* 顶栏 */
+#top{display:none;position:sticky;top:0;background:var(--pri);color:#fff;padding:14px 16px;font-weight:600;z-index:3}
+/* 页签 */
+#tabs{display:none;position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);z-index:2}
+#tabs div{flex:1;text-align:center;padding:11px 0;font-size:13px;color:var(--muted);border-bottom:2px solid transparent}
+#tabs div.on{color:var(--pri);border-bottom-color:var(--pri);font-weight:600}
+#tabs{display:none}
+#body{padding:14px}
+.card{background:var(--card);border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(20,30,60,.05)}
+.card h3{font-size:14px;margin-bottom:8px;color:var(--ink)}
+.muted{color:var(--muted);font-size:12px}
+.big{font-size:26px;font-weight:700}
+.grid{display:flex;gap:10px}
+.grid .card{flex:1;margin:0}
+.msg{padding:9px 12px;border-radius:8px;margin:10px 0;font-size:13px;display:none}
+.msg.err{display:block;background:#fdecec;color:var(--bad)}
+.msg.ok{display:block;background:#e6f5ee;color:var(--ok)}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#eef1f8;color:var(--muted)}
+.tag.ok{background:#e6f5ee;color:var(--ok)}.tag.bad{background:#fdecec;color:var(--bad)}
+.empty{color:var(--muted);text-align:center;padding:26px;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:400}
+</style>
+</head>
+<body>
+
+<div id="login">
+  <h1>门店助手</h1>
+  <div class="sub">餐饮小门店智能体 · 门店端（演示登录）</div>
+  <label>登录码（演示环境任意非空字符串）</label>
+  <input id="lg-code" value="demo" placeholder="演示 code">
+  <div id="lg-msg" class="msg"></div>
+  <button id="lg-btn" style="margin-top:20px">进入门店</button>
+</div>
+
+<div id="top">门店助手</div>
+<div id="tabs" style="display:flex">
+  <div data-p="dash" class="on">看板</div>
+  <div data-p="brief">简报</div>
+  <div data-p="forecast">备货</div>
+  <div data-p="msg">消息</div>
+</div>
+<div id="body" style="display:none"></div>
+
+<script>
+const API = "/api/v1/miniapp";
+let TOKEN = sessionStorage.getItem("ra_mini_token") || "";
+let STORE = Number(sessionStorage.getItem("ra_store") || 1);
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(path, opts = {}) {
+  const headers = {"Content-Type": "application/json", ...(opts.headers || {})};
+  if (TOKEN) headers.Authorization = "Bearer " + TOKEN;
+  const resp = await fetch(API + path, {...opts, headers});
+  if (resp.status === 401) { showLogin(); throw new Error("登录已过期"); }
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.detail || data.message || JSON.stringify(data));
+  return data;
+}
+function msg(sel, text, ok = false) { const el = $(sel); el.className = "msg " + (ok ? "ok" : "err"); el.textContent = text; }
+
+/* ---------- 登录 ---------- */
+$("#lg-btn").onclick = async () => {
+  try {
+    const r = await fetch(API + "/auth/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({code: $("#lg-code").value.trim() || "demo"})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "登录失败");
+    TOKEN = d.access_token;
+    STORE = (d.stores && d.stores[0] && d.stores[0].store_id) || 1;
+    sessionStorage.setItem("ra_mini_token", TOKEN);
+    sessionStorage.setItem("ra_store", STORE);
+    enter();
+  } catch (e) { msg("#lg-msg", e.message); }
+};
+$("#lg-code").addEventListener("keydown", e => { if (e.key === "Enter") $("#lg-btn").click(); });
+
+function showLogin() { $("#login").style.display = "block"; $("#top").style.display = "none"; $("#tabs").style.display = "none"; $("#body").style.display = "none"; }
+function enter() {
+  $("#login").style.display = "none"; $("#top").style.display = "block";
+  $("#tabs").style.display = "flex"; $("#body").style.display = "block";
+  nav("dash");
+}
+
+/* ---------- 页签 ---------- */
+document.querySelectorAll("#tabs div").forEach(t => t.onclick = () => nav(t.dataset.p));
+function nav(p) {
+  document.querySelectorAll("#tabs div").forEach(t => t.classList.toggle("on", t.dataset.p === p));
+  ({dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
+}
+
+/* ---------- 看板 ---------- */
+async function pgDash() {
+  $("#body").innerHTML = `<div class="card"><h3>今日看板</h3><div id="d-out" class="empty">加载中…</div></div>`;
+  try {
+    const d = await api(`/dashboard?store_id=${STORE}`);
+    if (d.note) { $("#d-out").innerHTML = `<div class="muted">${esc(d.note)}</div>`; return; }
+    $("#d-out").innerHTML = `
+      <div class="grid">
+        <div class="card"><div class="muted">营业额</div><div class="big">¥${esc(d.revenue)}</div></div>
+        <div class="card"><div class="muted">订单数</div><div class="big">${esc(d.order_count)}</div></div>
+      </div>
+      <div class="card"><div class="muted">客单价</div><div class="big" style="font-size:20px">¥${esc(d.avg_ticket)}</div></div>
+      <div class="card"><div class="muted">差评数</div><div class="big" style="font-size:20px;color:${Number(d.bad_review_count) ? "var(--bad)" : "var(--ok)"}">${esc(d.bad_review_count)}</div></div>`;
+  } catch (e) { $("#d-out").textContent = e.message; }
+}
+
+/* ---------- 简报 ---------- */
+async function pgBrief() {
+  $("#body").innerHTML = `<div class="card"><h3>每日简报（06:30 生成）</h3><div id="b-out" class="empty">加载中…</div></div>`;
+  try {
+    const d = await api(`/brief?store_id=${STORE}`);
+    $("#b-out").innerHTML = `<pre style="white-space:pre-wrap;font:13px/1.7 inherit">${esc(typeof d === "string" ? d : d.content || d.text || JSON.stringify(d, null, 2))}</pre>`;
+  } catch (e) { $("#b-out").textContent = e.message; }
+}
+
+/* ---------- 备货 ---------- */
+async function pgForecast() {
+  $("#body").innerHTML = `<div class="card"><h3>次日备货建议（15:00 生成）</h3><div id="f-out" class="empty">加载中…</div></div>
+  <div class="card"><h3>反馈</h3>
+    <label>实际销量（采纳后回填，用于命中率统计）</label>
+    <input id="f-actual" placeholder='如：{"招牌菜":30}'>
+    <div id="f-msg" class="msg"></div>
+    <button id="f-submit" class="ghost" style="margin-top:8px">提交反馈</button></div>`;
+  let suggestion = null;
+  try {
+    const d = await api(`/forecast?store_id=${STORE}`);
+    suggestion = d;
+    $("#f-out").innerHTML = `<pre style="white-space:pre-wrap;font:13px/1.7 inherit">${esc(d.suggestion || d.content || JSON.stringify(d, null, 2))}</pre>`;
+  } catch (e) { $("#f-out").textContent = e.message; }
+  $("#f-submit").onclick = async () => {
+    let actual;
+    try { actual = JSON.parse($("#f-actual").value || "{}"); } catch { msg("#f-msg", "JSON 格式不正确"); return; }
+    try {
+      const d = await api("/forecast/feedback", {method: "POST", body: JSON.stringify({store_id: STORE, suggestion, actual})});
+      msg("#f-msg", "反馈已记录" + (d.hit_rate != null ? "，命中率 " + d.hit_rate : ""), true);
+    } catch (e) { msg("#f-msg", e.message); }
+  };
+}
+
+/* ---------- 消息 ---------- */
+async function pgMsg() {
+  $("#body").innerHTML = `<div class="card"><h3>消息中心</h3><div id="m-out" class="empty">加载中…</div></div>`;
+  try {
+    const d = await api(`/messages?store_id=${STORE}`);
+    const items = d.items || [];
+    $("#m-out").innerHTML = items.length ? `<table><tr><th>类型</th><th>内容</th><th>时间</th></tr>${items.map(m => `<tr><td><span class="tag">${esc(m.mtype || m.type || "-")}</span></td><td>${esc(m.content || m.summary || "-")}</td><td class="muted">${esc(m.created_at || "")}</td></tr>`).join("")}</table>` : "暂无消息";
+  } catch (e) { $("#m-out").textContent = e.message; }
+}
+
+if (TOKEN) enter(); else showLogin();
+</script>
+</body>
+</html>

@@ -5,10 +5,12 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routers import health, miniapp, ops
 from app.api.routers.admin import auth as admin_auth
@@ -91,7 +93,15 @@ def create_app() -> FastAPI:
 
     @app.get("/", summary="根路径")
     async def root() -> dict:
-        return {"app": "restaurant-agent", "version": "0.1.0", "docs": "/docs"}
+        return {"app": "restaurant-agent", "version": "0.1.0", "docs": "/docs",
+                "admin": "/admin/", "miniapp": "/miniapp/"}
+
+    # 前端静态页（零构建单页：管理后台 /admin、门店端 H5 /miniapp）
+    static_dir = Path(__file__).resolve().parent.parent / "static"
+    if (static_dir / "admin").is_dir():
+        app.mount("/admin", StaticFiles(directory=static_dir / "admin", html=True), name="admin")
+    if (static_dir / "miniapp").is_dir():
+        app.mount("/miniapp", StaticFiles(directory=static_dir / "miniapp", html=True), name="miniapp")
 
     return app
 
