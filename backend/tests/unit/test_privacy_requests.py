@@ -6,9 +6,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from app.core.security import hash_password
+from app.db.session import AsyncSessionFactory
+from app.models.audit import AuditLog
 from app.models.privacy import PrivacyRequest
 from app.models.tenant import Customer, User
 from app.service import privacy_svc
+from sqlalchemy import select
 
 
 @pytest.fixture(autouse=True)
@@ -115,9 +118,7 @@ async def test_purge_due_deletions(db_session, tenants, customer):  # type: igno
     out = await privacy_svc.purge_due_deletions()
     assert out["count"] == 0
     # 模拟到期
-    from sqlalchemy import select
-
-    async with __import__("app.db.session", fromlist=["AsyncSessionFactory"]).AsyncSessionFactory() as s:
+    async with AsyncSessionFactory() as s:
         row = await s.scalar(select(PrivacyRequest).where(PrivacyRequest.id == req.id))
         row.purge_at = datetime.now(UTC) - timedelta(minutes=1)
         await s.commit()
@@ -142,3 +143,52 @@ async def test_cannot_fulfill_twice(db_session, tenants, customer):  # type: ign
     await privacy_svc.fulfill_request(tenants["t1"].id, req.id, 1)
     with pytest.raises(ValueError, match="不可重复"):
         await privacy_svc.fulfill_request(tenants["t1"].id, req.id, 1)
+
+
+async def test_record_consent_separate_flags(db_session, tenants, customer):  # type: ignore[no-untyped-def]
+    """spec 05 §9：隐私政策与手机号采集独立勾选、分别留痕。"""
+    r1 = await privacy_svc.record_consent(
+        tenants["t1"].id, tenants["s1"].id, customer.id, None, 1,
+        privacy_policy=True,
+    )
+    assert r1["consent_at"] is not None
+    assert r1["phone_consent_at"] is None  # 手机号未勾选不落库
+
+    r2 = await privacy_svc.record_consent(
+        tenants["t1"].id, tenants["s1"].id, customer.id, None, 1,
+        phone_collection=True,
+    )
+    assert r2["phone_consent_at"] is not None
+    assert r2["consent_at"] == r1["consent_at"]  # 首次时刻不被覆盖
+    await db_session.refresh(customer)
+    assert customer.consent_at is not None and customer.phone_consent_at is not None
+
+
+async def test_record_consent_requires_at_least_one(db_session, tenants, customer):  # type: ignore[no-untyped-def]
+    with pytest.raises(ValueError, match="至少勾选一项"):
+        await privacy_svc.record_consent(
+            tenants["t1"].id, tenants["s1"].id, customer.id, None, 1,
+        )
+
+
+async def test_record_consent_unknown_customer(db_session, tenants):  # type: ignore[no-untyped-def]
+    with pytest.raises(ValueError, match="不存在于该门店"):
+        await privacy_svc.record_consent(
+            tenants["t1"].id, tenants["s1"].id, 99999, None, 1, privacy_policy=True,
+        )
+
+
+async def test_record_consent_writes_audit(db_session, tenants, customer):  # type: ignore[no-untyped-def]
+    """同意记录须与审计同事务留痕。"""
+    await privacy_svc.record_consent(
+        tenants["t1"].id, tenants["s1"].id, customer.id, None, 1,
+        privacy_policy=True, phone_collection=True,
+    )
+    async with AsyncSessionFactory() as session:
+        rows = (
+            await session.execute(
+                select(AuditLog).where(AuditLog.action == "consent.record")
+            )
+        ).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].detail["phone_collection"] is True

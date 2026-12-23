@@ -244,5 +244,21 @@
   - 本地真实验证 chat+stream 通过；206 单测全绿
   - 魔搭空间：密文变量 RA_SCNET_API_KEY + 明文变量 RA_ENABLE_MOCK_LLM=false，
     重新部署后运行中（启动日志正常）
-- ⬜ 生产上线前：按 docs/security-checklist.md 完成 19 项人工验收；
+- ⬜ 生产上线前：按 docs/security-checklist.md 完成剩余 15 项人工验收；
   魔搭空间为演示环境（数据不持久、密钥每次随机）
+
+## P12 上线安全检查单代码侧补齐 ✅
+
+- ✅ Customer 增加 `phone_consent_at` 独立同意列（迁移 202612220100 重生成 + 双库重放）；
+  `privacy_svc.record_consent` 分项勾选（隐私政策 / 手机号采集独立时间戳 + consent.record 审计同事务）；
+  `POST /privacy/consent` 接口（privacy:handle）；query 摘要含 phone_consent_at；4 例单测
+- ✅ 审计账号矩阵：`deploy/db-accounts.sql`（app_rw DML+审计仅 INSERT / audit_rw 只写只读 /
+  dba_ddl DDL 分离，含落地后验证 SQL）+ `tests/unit/test_db_accounts.py` 探针角色验证权限语义
+- ✅ CVE 基线：CI build job 加 Trivy 镜像扫描（HIGH/CRITICAL 阻断）+ `.github/dependabot.yml`
+  （pip + github-actions 每周 PR）
+- ✅ 恢复演练实跑：修复 `restore_drill.py` 的 select_from 传字符串 bug（此前从未实跑过）；
+  新增 `scripts/seed_drill_data.py` 种子脚本；test 库四项核验全绿
+  （行数基线/50 单金额一致/审计链连续/10 条密文解密）
+- ✅ 顺带修复 `audit_svc` detail 白名单缺 consent/privacy/request_type/customer_id 键
+  （privacy.request 审计此前静默丢键）
+- ⬜ 生产侧：DBA 落地账号矩阵、首次季度演练在生产备份执行、Registry 镜像 CVE 覆盖

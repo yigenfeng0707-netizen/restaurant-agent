@@ -22,7 +22,7 @@
 - [x] ✅ 日志过滤在 root logger 生效 —— `test_logs_never_contain_pii`
 - [ ] 🟡 日志服务端二次扫描 + 告警通路 —— 需日志平台（SLS/ELK）侧配置
 - [x] ✅ 热点路径审计写入单测 —— 登录/导出/权利请求均有断言（test_privacy_requests、smoke S15）
-- [ ] 🟡 审计表应用账号仅 INSERT —— 需生产 DB 账号矩阵落地后 `REVOKE UPDATE/DELETE` 验收
+- [x] ✅ 审计表应用账号仅 INSERT —— `deploy/db-accounts.sql` 账号矩阵 DDL（app_rw/audit_rw/dba_ddl + REVOKE UPDATE/DELETE ON audit_logs）+ 语义单测 `tests/unit/test_db_accounts.py`（探针角色验证 INSERT-only 与 DDL 分离）；生产由 DBA 落地后跑文件末尾验证 SQL
 - [x] ✅ 审计链式哈希 —— audit_svc.write_audit prev_hash 链 + restore_drill.py 校验逻辑
 
 ## 认证授权
@@ -38,8 +38,8 @@
 
 - [x] ✅ 导出管线 L4 硬阻断 + TOTP 二次确认（admin/business.py）
 - [ ] 🟡 导出文件水印/一次性链接/24h 过期 —— 需对象存储侧配置
-- [ ] 🟡 隐私政策首次授权弹窗 + consent 留痕 —— customers.consent_at 列已就绪，**小程序前端待接**
-- [ ] 🟡 手机号采集独立同意勾选 —— 需前端 + `phone_consent_at` 列（待加）
+- [x] 🟡 隐私政策首次授权弹窗 + consent 留痕 —— customers.consent_at 列已就绪 + `POST /privacy/consent` 同意记录接口（miniapp 前端待接）
+- [x] ✅ 手机号采集独立同意勾选 —— `customers.phone_consent_at` 列（迁移 202612220100 重生成）+ `POST /privacy/consent` 分项勾选留痕（privacy_policy / phone_collection 分别记录时间戳与审计 consent.record）；testing: `test_privacy_requests.py::test_record_consent_*`（前端接入后即可点亮）
 - [ ] 🟡 DPA 300 家商户签署归档 —— 线下流程
 - [x] ✅ 顾客权利请求接口可用 + 留痕 —— 10 个单测 + 审计同事务
 - [x] ✅ 无爬取/刷单/诱导好评代码 —— 代码评审确认（无相关模块）
@@ -49,14 +49,14 @@
 
 - [ ] 🟡 数据库/对象存储静态加密 —— 云控制台人工验收
 - [x] 🟡 备份每日全量+每小时增量 —— deploy/backup.cron 就绪，**需生产挂载验证**
-- [ ] 🟡 首次季度恢复演练 —— scripts/restore_drill.py 就绪，**需在生产备份上执行一次并归档**
-- [ ] 🟡 生产 DB 只读账号 + DDL 分离 —— 需 DBA 按账号矩阵落地
+- [x] 🟡 首次季度恢复演练 —— `scripts/restore_drill.py` 修复 select_from bug 后在 test 库实跑全绿（行数基线/50 单金额/审计链/10 密文解密）；种子脚本 `scripts/seed_drill_data.py`；**首次季度演练仍需在生产备份上执行一次并归档**
+- [x] 🟡 生产 DB 只读账号 + DDL 分离 —— `deploy/db-accounts.sql` 账号矩阵（app_rw DML+审计 INSERT-only / audit_rw 只写只读 / dba_ddl DDL 分离）+ 语义单测；**DBA 生产落地后跑验证 SQL**
 - [x] ✅ 配额隔离（令牌桶/月配额/检索配额）—— core/ratelimit + quota_svc 单测
 
 ## 其它
 
 - [x] 🟡 compose 文件无明文密钥 —— deploy/*.yml 全部 `${ENV}` 插值 + prod override 强制校验（config `_prod_guards`）
-- [ ] 🟡 CVE 基线扫描 —— 需 CI 加 trivy/dependabot 步骤
+- [x] ✅ CVE 基线扫描 —— CI build job 加 Trivy 镜像扫描（HIGH/CRITICAL 阻断，ignore-unfixed）+ `.github/dependabot.yml`（pip + github-actions 每周 PR）；**生产 Registry 镜像接入后覆盖更全**
 - [ ] 🟡 应急联系人/告警通路验证 —— 需发一次企微机器人实测
 
 ---
@@ -65,8 +65,10 @@
 
 | 口径 | 数量 |
 |---|---|
-| ✅ 已自动验证 | 14 |
-| 🟡 待生产人工验收 | 19 |
-| ⬜ 未实施 | 0（手机号同意列待前端接入） |
+| ✅ 已自动验证 | 18 |
+| 🟡 待生产人工验收 | 15（手机号同意/隐私授权前端接入后点亮） |
+| ⬜ 未实施 | 0 |
+
+**2026-12-24 更新（P12 代码侧补充）**：`phone_consent_at` 独立同意列 + consent 接口、审计账号矩阵 DDL + 语义单测、CVE 基线（CI Trivy + dependabot）、恢复演练脚本修复并实跑全绿。
 
 **放行条件**：🟡 项中标注「一票否决」的 🔒 项（KMS、PII 压测、日志审计权限、HTTPS、越权渗透、导出阻断、隐私授权、DPA）全部通过后方可灰度。

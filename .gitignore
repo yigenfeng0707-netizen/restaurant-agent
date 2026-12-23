@@ -38,3 +38,7 @@ admin-web/dist/
 .auto/
 backend/.v2c/
 backend/.video_agent/
+
+# 恢复演练产物（本地生成，勿入库）
+backend/recovery_drill_report.json
+backend/baseline.json

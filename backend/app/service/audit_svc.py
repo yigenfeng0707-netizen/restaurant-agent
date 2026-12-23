@@ -21,6 +21,7 @@ DETAIL_ALLOWED_KEYS = frozenset(
         "reason", "field", "before", "after", "order_no", "invoice_no", "scope",
         "diff", "rule_code", "action", "plan", "quota_delta", "result", "ip",
         "operator", "target_store", "template", "version",
+        "privacy_policy", "phone_collection", "request_type", "customer_id",
     }
 )
 

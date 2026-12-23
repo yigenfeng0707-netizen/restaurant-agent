@@ -26,14 +26,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("RA_ENV", "dev")
 
-from sqlalchemy import func, select  # noqa: E402
-
-from app.core.crypto import decrypt_field  # noqa: E402
-from app.core.logging import get_logger  # noqa: E402
-from app.db.session import AsyncSessionFactory  # noqa: E402
-from app.models.audit import AuditLog  # noqa: E402
-from app.models.trade import Order  # noqa: E402
-from app.models.tenant import Customer  # noqa: E402
+from app.core.crypto import decrypt_field
+from app.core.logging import get_logger
+from app.db.session import AsyncSessionFactory
+from app.models.audit import AuditLog
+from app.models.tenant import Customer
+from app.models.trade import Order
+from sqlalchemy import func, select, text
 
 logger = get_logger("scripts.restore_drill")
 
@@ -55,7 +54,7 @@ async def check_row_counts(baseline: dict) -> bool:
             if expected is None:
                 logger.info("基线缺该表行数，跳过", table=table)
                 continue
-            actual = await session.scalar(select(func.count()).select_from(table))
+            actual = await session.scalar(select(func.count()).select_from(text(table)))
             match = actual == expected
             ok = ok and match
             logger.info("行数核验", table=table, expected=expected, actual=actual, match=match)
@@ -117,7 +116,7 @@ async def check_decrypt_sample() -> bool:
         try:
             plain = decrypt_field(enc, _aad(tenant_id))
             ok = ok and bool(plain)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("解密失败", tenant_id=tenant_id, error=str(exc))
             ok = False
     logger.info("密文解密核验", sampled=len(rows), ok=ok)

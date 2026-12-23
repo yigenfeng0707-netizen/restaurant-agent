@@ -106,6 +106,57 @@ async def _resolve_customer(
     return None
 
 
+async def record_consent(
+    tenant_id: int,
+    store_id: int,
+    customer_id: int | None,
+    phone_hmac: str | None,
+    operator_id: int,
+    *,
+    privacy_policy: bool = False,
+    phone_collection: bool = False,
+) -> dict:
+    """记录顾客同意勾选（spec 05 §9）：隐私政策与手机号采集**独立勾选、分别留痕**。
+
+    - privacy_policy → consent_at；phone_collection → phone_consent_at（手机号 L4 需独立授权）；
+    - 两项分开传，前端两个勾选框分别提交；
+    - 同事务写 consent.record 审计（勾选时间 + 范围）。
+    """
+    set_tenant_context(TenantContext(tenant_id=tenant_id, store_id=store_id, role="owner"))
+    async with AsyncSessionFactory() as session:
+        cid = await _resolve_customer(session, tenant_id, store_id, customer_id, phone_hmac)
+        if cid is None:
+            raise ValueError("顾客不存在或无法定位（须 customer_id 或手机号 HMAC）")
+        customer = await session.scalar(
+            select(Customer).where(Customer.id == cid, Customer.tenant_id == tenant_id)
+        )
+        if customer is None:
+            raise ValueError("顾客不存在或无法定位")
+        now = datetime.now(UTC)
+        if privacy_policy and customer.consent_at is None:
+            customer.consent_at = now
+        if phone_collection and customer.phone_consent_at is None:
+            customer.phone_consent_at = now
+        if not (privacy_policy or phone_collection):
+            raise ValueError("至少勾选一项（privacy_policy / phone_collection）")
+        await write_audit(
+            action="consent.record",
+            resource="customer",
+            actor_id=operator_id,
+            actor_type="user",
+            tenant_id=tenant_id,
+            resource_id=cid,
+            detail={"privacy_policy": privacy_policy, "phone_collection": phone_collection},
+            session=session,
+        )
+        await session.commit()
+        return {
+            "customer_id": cid,
+            "consent_at": customer.consent_at.isoformat() if customer.consent_at else None,
+            "phone_consent_at": customer.phone_consent_at.isoformat() if customer.phone_consent_at else None,
+        }
+
+
 async def get_request(tenant_id: int, request_id: int) -> PrivacyRequest | None:
     """查询请求状态与结果摘要。"""
     async with AsyncSessionFactory() as session:
@@ -156,6 +207,7 @@ async def fulfill_request(
                     "phone_masked": _mask_mac(customer.phone_mac),
                     "tags": customer.tags,
                     "consent_at": customer.consent_at.isoformat() if customer.consent_at else None,
+                    "phone_consent_at": customer.phone_consent_at.isoformat() if customer.phone_consent_at else None,
                     "created_at": customer.created_at.isoformat() if customer.created_at else None,
                 },
                 "note": "完整摘要走导出审批链路（spec 05 §7），此处为脱敏概要",

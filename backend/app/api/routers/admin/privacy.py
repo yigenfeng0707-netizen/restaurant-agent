@@ -26,8 +26,34 @@ class FulfillIn(BaseModel):
     fields: dict | None = Field(default=None, description="correct 时的修改字段 {nickname, tags}")
 
 
+class ConsentIn(BaseModel):
+    store_id: int = Field(description="顾客归属门店")
+    customer_id: int | None = Field(default=None, description="顾客 ID（与 phone_hmac 二选一）")
+    phone_hmac: str | None = Field(default=None, description="顾客手机号 HMAC（禁止明文）")
+    privacy_policy: bool = Field(default=False, description="隐私政策同意勾选")
+    phone_collection: bool = Field(default=False, description="手机号采集独立同意勾选")
+
+
 class RejectIn(BaseModel):
     reason: str = Field(min_length=1, description="法定理由（必填）")
+
+
+@router.post("/privacy/consent", summary="记录顾客同意勾选（隐私政策与手机号采集分开留痕，spec 05 §9）")
+async def record_consent(
+    body: ConsentIn, principal: Annotated[Principal, Depends(require_perm("privacy:handle"))]
+) -> dict:
+    try:
+        return await privacy_svc.record_consent(
+            tenant_id=int(principal.tenant_id),
+            store_id=body.store_id,
+            customer_id=body.customer_id,
+            phone_hmac=body.phone_hmac,
+            operator_id=principal.user_id,
+            privacy_policy=body.privacy_policy,
+            phone_collection=body.phone_collection,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.post("/privacy/requests", summary="门店代顾客发起权利请求")

@@ -203,6 +203,9 @@ class Customer(Base, TimestampMixin, SoftDeleteMixin, TenantScopedMixin):
     phone_mac: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tags: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    phone_consent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )  # 手机号采集独立同意时刻（与隐私政策同意分离勾选）
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "store_id", "customer_hash", name="customers_tenant_store_hash_key"),
