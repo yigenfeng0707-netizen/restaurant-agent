@@ -1,0 +1,129 @@
+# 餐饮小门店智能体 —— Docker Compose 编排（方案 7.1 / 9.1）
+# 单机双容器组：app-web（API）+ app-worker（定时与队列），postgres(pgvector) + redis。
+# 环境：dev（默认）/ staging / prod 通过 docker-compose.override.{env}.yml 覆盖。
+services:
+  app-web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    image: restaurant-agent:${TAG:-dev}
+    container_name: ra-web
+    restart: unless-stopped
+    environment: &app-env
+      RA_PROCESS: api
+      RA_ENV: ${RA_ENV:-dev}
+      RA_HOST: 0.0.0.0
+      RA_PORT: 8000
+      RA_WEB_WORKERS: ${RA_WEB_WORKERS:-2}
+      RA_DATABASE_URL: ${RA_DATABASE_URL:-postgresql+asyncpg://ra:ra@postgres:5432/restaurant_agent}
+      RA_REDIS_URL: ${RA_REDIS_URL:-redis://redis:6379/0}
+      RA_ZHIPU_API_KEY: ${RA_ZHIPU_API_KEY:-}
+      RA_DASHSCOPE_API_KEY: ${RA_DASHSCOPE_API_KEY:-}
+      RA_DEEPSEEK_API_KEY: ${RA_DEEPSEEK_API_KEY:-}
+      RA_VOLC_API_KEY: ${RA_VOLC_API_KEY:-}
+      RA_ENABLE_MOCK_LLM: ${RA_ENABLE_MOCK_LLM:-true}
+      RA_WECOM_WEBHOOK_URL: ${RA_WECOM_WEBHOOK_URL:-}
+      RA_DEV_DATA_KEY_B64: ${RA_DEV_DATA_KEY_B64:-}
+      RA_JWT_SECRET: ${RA_JWT_SECRET:-dev-only-change-me}
+      RA_WECHAT_TOKEN: ${RA_WECHAT_TOKEN:-}
+      RA_WECHAT_APPID: ${RA_WECHAT_APPID:-}
+      RA_WECHAT_SECRET: ${RA_WECHAT_SECRET:-}
+      RA_MEITUAN_APP_ID: ${RA_MEITUAN_APP_ID:-}
+      RA_MEITUAN_APP_SECRET: ${RA_MEITUAN_APP_SECRET:-}
+      RA_DOUYIN_APP_ID: ${RA_DOUYIN_APP_ID:-}
+      RA_DOUYIN_APP_SECRET: ${RA_DOUYIN_APP_SECRET:-}
+      TZ: Asia/Shanghai
+    ports:
+      - "${RA_WEB_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./logs/web:/app/logs
+    deploy:
+      resources:
+        limits:
+          memory: ${RA_WEB_MEM_LIMIT:-1g}
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  app-worker:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    image: restaurant-agent:${TAG:-dev}
+    container_name: ra-worker
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      RA_PROCESS: worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./logs/worker:/app/logs
+      - ./backups:/app/backups
+    deploy:
+      resources:
+        limits:
+          memory: ${RA_WORKER_MEM_LIMIT:-1g}
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: ra-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ra}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ra}
+      POSTGRES_DB: ${POSTGRES_DB:-restaurant_agent}
+      TZ: Asia/Shanghai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ra} -d ${POSTGRES_DB:-restaurant_agent}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=100"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  redis:
+    image: redis:7-alpine
+    container_name: ra-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "60", "100", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  pgdata:
+  redisdata:

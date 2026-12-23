@@ -1,0 +1,46 @@
+# prod 覆盖：密钥全部由环境注入（禁默认值）、资源上限、日志轮转、只绑内网。
+# 用法：docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.prod.yml up -d
+# 前置：RA_JWT_SECRET / RA_DEV_DATA_KEY_B64(生产用独立 KMS) / 各平台密钥 必须在 .env.prod 中配置。
+services:
+  app-web:
+    environment:
+      RA_ENV: prod
+      RA_ENABLE_MOCK_LLM: "false"
+      RA_WEB_WORKERS: "4"
+      RA_JWT_SECRET: ${RA_JWT_SECRET:?RA_JWT_SECRET 必须配置}
+    ports:
+      - "${RA_WEB_PORT:-8000}:8000"
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
+  app-worker:
+    environment:
+      RA_ENV: prod
+      RA_ENABLE_MOCK_LLM: "false"
+      RA_JWT_SECRET: ${RA_JWT_SECRET:?RA_JWT_SECRET 必须配置}
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
+  postgres:
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=200"
+      - "-c"
+      - "archive_mode=on"
+      - "-c"
+      - "archive_timeout=300s"
+      - "-c"
+      - "archive_command=test ! -f /wal_archive/%f && cp %p /wal_archive/%f"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ${WAL_ARCHIVE_DIR:-./wal_archive}:/wal_archive
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "10"

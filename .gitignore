@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# 环境/密钥（禁止入库）
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# 运行时
+logs/
+backups/
+*.sqlite3
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
+
+# 前端
+admin-web/node_modules/
+admin-web/dist/
+
+# 本地工具产物
+.v2c/
+.video_agent/
+.auto/
+backend/.v2c/
+backend/.video_agent/

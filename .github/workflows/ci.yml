@@ -1,0 +1,87 @@
+# CI：餐饮小门店智能体（方案 10.1 / 7.2）
+# 合并保护：lint → 单元测试（覆盖率门槛 50%，阶梯提升至 60）→ 护栏回归 → 构建
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # 护栏/提示词变更触发护栏回归（spec 06 §3.3）
+    paths:
+      - "backend/app/agent/guardrail/**"
+      - "backend/app/agent/prompts.py"
+      - "backend/tests/guardrail/**"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装 ruff/mypy
+        run: pip install ruff mypy
+      - name: ruff check
+        run: ruff check backend/app backend/tests
+      - name: mypy（非阻断，逐步收紧至 strict）
+        run: mypy backend/app || true
+
+  unit-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: ra
+          POSTGRES_PASSWORD: ra
+          POSTGRES_DB: restaurant_agent_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ra"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RA_ENV: test
+      RA_DATABASE_URL: postgresql+asyncpg://ra:ra@localhost:5432/restaurant_agent_test
+      RA_REDIS_URL: redis://localhost:6379/0
+      RA_ENABLE_MOCK_LLM: "true"
+      RA_DEV_DATA_KEY_B64: ${{ secrets.DEV_DATA_KEY_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装依赖
+        working-directory: backend
+        run: pip install -e ".[dev]"
+      - name: 迁移空库演练（前向兼容校验）
+        working-directory: backend
+        run: alembic upgrade head
+      - name: 运行单元/集成测试（覆盖率门槛 50%，阶梯 +2 直至 60）
+        working-directory: backend
+        run: pytest tests -q --cov=app --cov-report=term-missing --cov-fail-under=50
+      - name: 护栏测试集全量回归（≥100 条，独立门禁）
+        working-directory: backend
+        run: pytest tests/guardrail -m guardrail -q
+
+  build:
+    needs: [lint, unit-test]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建生产镜像
+        run: docker build -f deploy/Dockerfile -t restaurant-agent:${{ github.sha }} .
+      - name: 推送镜像仓库（占位，生产替换为 Registry）
+        run: echo "TODO: docker push registry.example.com/restaurant-agent:${{ github.sha }}"

@@ -1,0 +1,26 @@
+# ---- 魔搭创空间（ModelScope Space）自包含镜像 ----
+# 创空间为单容器环境：内置 PostgreSQL + Redis + web + worker，全部在一个容器内运行。
+# 约定：应用监听 7860 端口（ModelScope Docker 空间平台转发端口）。
+
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    RA_PORT=7860 RA_PROCESS=api
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl postgresql redis-server \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY backend/pyproject.toml /tmp/pyproject.toml
+RUN pip install --upgrade pip && pip install /tmp/pyproject.toml
+
+COPY backend/ ./
+
+COPY deploy/entrypoint.modelscope.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+EXPOSE 7860
+ENTRYPOINT ["/entrypoint.sh"]

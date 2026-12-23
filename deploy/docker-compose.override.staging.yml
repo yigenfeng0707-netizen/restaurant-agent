@@ -1,0 +1,22 @@
+# staging 覆盖：真实模型 API、独立库、关闭 mock、打开平台回调。
+# 用法：docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.staging.yml up -d
+services:
+  app-web:
+    environment:
+      RA_ENV: staging
+      RA_ENABLE_MOCK_LLM: "false"
+      RA_WEB_WORKERS: "2"
+    ports:
+      - "${RA_WEB_PORT:-8001}:8000"
+
+  app-worker:
+    environment:
+      RA_ENV: staging
+      RA_ENABLE_MOCK_LLM: "false"
+
+  postgres:
+    volumes:
+      - pgdata_staging:/var/lib/postgresql/data
+
+volumes:
+  pgdata_staging:

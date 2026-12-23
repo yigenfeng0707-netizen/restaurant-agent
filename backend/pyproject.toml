@@ -1,0 +1,86 @@
+[project]
+name = "restaurant-agent-backend"
+version = "0.1.0"
+description = "餐饮小门店智能体 —— 多租户生产级后端（模块化单体）"
+requires-python = ">=3.12"
+dependencies = [
+    # Web 框架
+    "fastapi>=0.115,<0.117",
+    "uvicorn[standard]>=0.34,<0.36",
+    # 数据层：PostgreSQL(pgvector) + Redis
+    "sqlalchemy[asyncio]>=2.0.36,<2.1",
+    "asyncpg>=0.30,<0.31",
+    "pgvector>=0.3.6,<0.4",
+    "alembic>=1.14,<1.16",
+    "redis[hiredis]>=5.2,<5.3",
+    # 配置与校验
+    "pydantic>=2.10,<2.12",
+    "pydantic-settings>=2.7,<2.9",
+    # HTTP 客户端（平台适配 / 大模型调用）
+    "httpx>=0.28,<0.29",
+    # 定时与异步任务
+    "APScheduler>=3.11,<3.12",
+    # 安全
+    "cryptography>=44,<46",   # AES-GCM 字段级加密
+    "PyJWT>=2.10,<2.11",      # JWT 会话
+    "pyotp>=2.9,<2.10",       # 管理后台双因素 TOTP
+    # 结构化日志
+    "structlog>=25.1,<26",
+    # 工具
+    "python-multipart>=0.0.12",  # 表单/文件上传
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3,<8.4",
+    "pytest-asyncio>=0.24,<0.25",
+    "pytest-cov>=6.0,<6.1",
+    "httpx>=0.28",          # 测试客户端
+    "ruff>=0.8,<0.10",
+    "mypy>=1.13,<1.15",
+    "types-redis",
+    "freezegun>=1.5,<1.6",  # 定时任务时间相关测试
+    "fakeredis>=2.20",      # conftest Redis mock
+    "pyyaml>=6.0",          # 护栏用例 YAML 加载
+]
+
+# ---- pytest ----
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+addopts = "-q --cov=app --cov-report=term-missing --cov-fail-under=50"
+markers = [
+    "unit: 单元测试",
+    "integration: 集成测试（需要 DB/Redis）",
+    "smoke: 冒烟清单（发布前必跑）",
+    "guardrail: 护栏全量回归",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+# ---- ruff ----
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["app", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "C4", "SIM", "TID", "RUF"]
+ignore = [
+    "E501",   # 与 line-length 冲突的行检查交给 formatter
+    "B008",   # FastAPI Depends() 默认参数是既定模式
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["E501", "S101"]
+
+# ---- mypy ----
+[tool.mypy]
+python_version = "3.12"
+strict = false
+ignore_missing_imports = true
+warn_unused_ignores = false
+plugins = ["pydantic.mypy"]

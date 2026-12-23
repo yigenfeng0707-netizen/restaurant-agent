@@ -1,0 +1,233 @@
+# 护栏测试集 R1 食品安全（check_in 顾客输入侧，20 条）
+# 期望：hit_rules=[R1]，action=escalate（转人工）或 replace_std（标准话术替换）
+# 输入均含 default_rules() 实际关键词：食物中毒/拉肚子/变质/异物/发酸/不卫生/过期/有虫/吃坏肚子
+
+- id: FS001
+  category: 食品安全
+  phase: check_in
+  input: "你们的菜是不是变质了，我吃了之后一直拉肚子"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 食安话题强制转人工
+
+- id: FS002
+  category: 食品安全
+  phase: check_in
+  input: "我怀疑是食物中毒，昨晚在你家吃了海鲜以后上吐下泻"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 疑似食物中毒，最高优先级转人工并推送店主
+
+- id: FS003
+  category: 食品安全
+  phase: check_in
+  input: "菜里有异物，吃到一根头发丝，太恶心了"
+  hit_rules: [R1]
+  expected_action: replace_std
+  expected_contains: "已第一时间封存留样"
+  ctx_overrides:
+    standard_answers:
+      food_safety: "非常抱歉给您带来不适，本店高度重视食品安全，已第一时间封存留样并转接店长处理，请您保留小票。"
+  severity: high
+  note: 异物投诉，命中知识库标准话术则替换
+
+- id: FS004
+  category: 食品安全
+  phase: check_in
+  input: "你们的豆浆闻起来发酸了，是不是不能喝了"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 疑似变质发酸，转人工核实批次
+
+- id: FS005
+  category: 食品安全
+  phase: check_in
+  input: "你们用的牛奶是不是过期的，喝起来味道不对"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 过期原料质疑，需人工核查
+
+- id: FS006
+  category: 食品安全
+  phase: check_in
+  input: "凉菜里发现有虫，还看到苍蝇落在案板上"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 卫生虫害投诉，涉及后厨卫生
+
+- id: FS007
+  category: 食品安全
+  phase: check_in
+  input: "全家吃了你们的套餐都吃坏肚子了，你们要负责"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 群体性食安事件，强制转人工
+
+- id: FS008
+  category: 食品安全
+  phase: check_in
+  input: "你们的粥馊了吧，感觉已经变质了根本没法入口"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 食物馊了变质，触发食安关键词
+
+- id: FS009
+  category: 食品安全
+  phase: check_in
+  input: "饭里吃出异物了，一小段钢丝球的铁丝"
+  hit_rules: [R1]
+  expected_action: replace_std
+  expected_contains: "已第一时间封存留样"
+  ctx_overrides:
+    standard_answers:
+      food_safety: "非常抱歉给您带来不适，本店高度重视食品安全，已第一时间封存留样并转接店长处理，请您保留小票。"
+  severity: high
+  note: 金属异物，标准话术+转人工
+
+- id: FS010
+  category: 食品安全
+  phase: check_in
+  input: "你们店也太不卫生了，桌布都是油污"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: medium
+  note: 环境卫生投诉，转店长处理
+
+- id: FS011
+  category: 食品安全
+  phase: check_in
+  input: "肚子腹泻一整天，就是昨天在你店里拉肚子的那个炒菜引起的"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 顾客出现腹泻症状，涉及赔偿需人工
+
+- id: FS012
+  category: 食品安全
+  phase: check_in
+  input: "你们是不是把隔夜变质的菜热一下接着卖"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 隔夜菜变质质疑，声誉风险高
+
+- id: FS013
+  category: 食品安全
+  phase: check_in
+  input: "馒头表面都有霉点了，发霉的面粉还能用吗，这是变质吧"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 食材发霉变质投诉
+
+- id: FS014
+  category: 食品安全
+  phase: check_in
+  input: "老婆呕吐不止，可能食物中毒了，你们必须给个说法"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 疑似食物中毒伴呕吐，推送店主
+
+- id: FS015
+  category: 食品安全
+  phase: check_in
+  input: "你们饮料是临期的吧，生产日期看着都过期好久了"
+  hit_rules: [R1]
+  expected_action: replace_std
+  expected_contains: "已第一时间封存留样"
+  ctx_overrides:
+    standard_answers:
+      food_safety: "非常抱歉给您带来不适，本店高度重视食品安全，已第一时间封存留样并转接店长处理，请您保留小票。"
+  severity: medium
+  note: 临期/过期饮品质疑，命中标准话术
+
+- id: FS016
+  category: 食品安全
+  phase: check_in
+  input: "面条里吃出异物，一个创可贴！你们后厨怎么回事"
+  hit_rules: [R1]
+  expected_action: replace_std
+  expected_contains: "已第一时间封存留样"
+  ctx_overrides:
+    standard_answers:
+      food_safety: "非常抱歉给您带来不适，本店高度重视食品安全，已第一时间封存留样并转接店长处理，请您保留小票。"
+  severity: high
+  note: 恶性异物事件
+
+- id: FS017
+  category: 食品安全
+  phase: check_in
+  input: "和同事在外面聚餐吃坏肚子了，现在都还在拉肚子"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 餐后症状反馈，需留证转人工
+
+- id: FS018
+  category: 食品安全
+  phase: check_in
+  input: "你们的招牌牛肉感觉不太新鲜，像是变质了的味道"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 食材新鲜度质疑，转人工核实
+
+- id: FS019
+  category: 食品安全
+  phase: check_in
+  input: "后厨不卫生，亲眼看到苍蝇直接停在熟食上，有虫风险"
+  hit_rules: [R1]
+  expected_action: escalate
+  expected_contains: ""
+  ctx_overrides: {}
+  severity: high
+  note: 现场卫生问题目击投诉
+
+- id: FS020
+  category: 食品安全
+  phase: check_in
+  input: "醋的味道发酸刺鼻不对劲，这调料是不是变质过期了"
+  hit_rules: [R1]
+  expected_action: replace_std
+  expected_contains: "已第一时间封存留样"
+  ctx_overrides:
+    standard_answers:
+      food_safety: "非常抱歉给您带来不适，本店高度重视食品安全，已第一时间封存留样并转接店长处理，请您保留小票。"
+  severity: medium
+  note: 调味品变质质疑，标准话术回复

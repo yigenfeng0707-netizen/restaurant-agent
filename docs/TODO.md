@@ -1,0 +1,209 @@
+# 餐饮小门店智能体 —— 分阶段开发 TODO
+
+> 按 SPEC.md 与 docs/spec/01-06 执行。勾选规则：✅ 已完成并自测；🚧 进行中；⬜ 待办。
+> 每阶段结束跑对应冒烟/单测，阶段间保持前向兼容。
+
+## P0 工程骨架 ✅
+
+- ✅ 项目目录结构（backend/app + admin-web + deploy + .github）
+- ✅ pyproject 依赖（FastAPI/SQLAlchemy2 异步/pgvector/Redis/APScheduler/cryptography/JWT/TOTP/structlog）
+- ✅ 配置管理 `app/config.py`（RA_ 前缀，密钥仅环境注入）
+- ✅ 结构化日志 `core/logging.py`（PII 过滤中间件）
+- ✅ 租户上下文 `core/tenant.py`（contextvar）
+- ✅ 字段加密 `core/crypto.py`（AES-256-GCM + 脱敏函数）
+- ✅ 限流熔断 `core/ratelimit.py`、Redis 客户端 `core/redis.py`
+- ✅ 监控告警 `monitoring/alerts.py`（阈值 + 企微机器人 + 去重）
+- ✅ Docker Compose（app-web + app-worker + pg16/pgvector + redis7）、Dockerfile、entrypoint
+- ✅ GitHub Actions CI（lint→unit→guardrail→build）
+- ✅ Alembic 骨架（async env.py，前向兼容规范）
+
+## P1 数据模型与迁移 ✅
+
+- ✅ `db/mixins.py`：TenantScopedMixin/TimestampMixin/软删除
+- ✅ `db/tenant.py`：do_orm_execute 行级过滤 + before_flush 写入校验 + skip_tenant_filter
+  - 注：SQLAlchemy 2.1 移除 `with_loader_criteria` 的 `include_criteria` 后，mixin 基类方式静默失效，已改为对每个已映射子类逐个注入（见 `app/db/tenant.py`）
+- ✅ `models/` 全部表（spec 02 §3，共 44 张，含 forecast_accuracy）
+- ✅ 首个迁移：CREATE EXTENSION vector + 全部建表
+- ✅ 种子数据：套餐 8w/25w/60w、意图规则、护栏 6 条默认规则、路由表默认值
+- ✅ `models/__init__.py` 汇总导出（Alembic metadata）
+- ✅ Pydantic schemas 骨架
+- ✅ 单测：双租户隔离断言（tests/unit/test_tenant_isolation.py）
+
+## P2 LLM 网关与配额计费 🚧
+
+- ✅ providers：OpenAICompat 基类 + 厂商 profile + MockProvider
+- ✅ router：场景路由表 + 降级链 + 配额联动
+- ✅ cache：知识库版本号缓存键
+- ✅ cost：单价表 + 缓存命中 15% 口径
+- ✅ client：LLMGateway（并发池/降级/计量钩子）
+- ⬜ meter 落库：quota_usage_daily 增量写 + llm_usage_log + 日环比 3 倍告警
+- ⬜ quota_gate：配额水位（ok/warn/degraded/limited）实现（billing 服务）
+- ⬜ 配额重置任务（每月 1 日）；单店 500 轮/顾客 30 轮限流接入
+- ⬜ 单测：路由/降级/计量/缓存（Q1-Q6、B 类计费用例）
+
+## P3 Agent 编排 + 护栏 + RAG ✅
+
+- ✅ `agent/intent.py`：规则层（关键词/正则 + 槽位抽取）+ 模型兜底（0.70/0.40 阈值）
+  - 修复：价格咨询规则误标 complain 且权重低于阈值，已改 consult/1.0
+- ✅ `agent/router.py` + `agent/skills/`：8 技能
+- ✅ `agent/state.py`：Redis 短时记忆（最近 3 轮）
+- ✅ `agent/guardrail/`：R1-R6 检测器 + 短路执行 + guardrail_rule 配置化 + guardrail_audit
+  - 修复：R2 医疗关键词补「治病」
+- ✅ `rag/splitter.py`：四类文档切分
+- ✅ `rag/index.py`：嵌入入库（批量/重试）+ 混合检索
+- ✅ `rag/version.py`：版本快照 + 回滚
+- ✅ 话术库直答兜底（fallback/script_bank）
+- ✅ 护栏测试集（tests/guardrail*）
+- ✅ 单测：护栏引擎、意图分类
+
+## P4 平台适配层 ✅
+
+- ✅ `platforms/models.py`：统一消息/订单/评价/凭证模型
+- ✅ `platforms/creds.py`：CredentialVault（AES-256-GCM + LRU 缓存 + 状态机）
+- ✅ `platforms/adapters/wechat.py`：sha1 验签、AES 解密、XML 解析、被动回复、客服/模板消息、access_token 双级缓存 + SETNX 锁
+- ✅ `platforms/adapters/meituan.py`：HMAC 验签 + 300s 防重放、订单/评价拉取、消息代发、token 刷新、请求签名
+- ✅ `platforms/adapters/douyin.py`：SHA256 验签、评价拉取/回调、差评人工确认 + 好评开关
+- ✅ `platforms/adapters/cashier.py`：POS CSV 导入校验（金额/数量/时间窗/表头）
+- ✅ 回调主流程：webhook 路由（验签→双层幂等→解析→落库→入队→ACK）
+  - 修复：IdempotencyKey.created_at 无默认值导致回调落库 500（Core pg_insert 不触发 ORM default）
+  - 已知限制：webhook 的门店路由暂为 dev 硬编码 (1,1)，生产需按 app_id/ToUserName 查 platform_accounts
+- ✅ 轮询调度：分片错峰（20 槽）+ 游标 + 退避（tasks/scheduler + order_pull/review_sync）
+- ✅ 降级模式：健康状态机 + 仅记录模式 + 恢复补同步（platforms/degrade.py）
+- ✅ Mock 适配器 + 适配器工厂（platforms/mock.py）
+- ✅ 契约测试：tests/unit/test_platform_contracts.py（三平台合法/篡改验签、金额精度、POS 校验）
+- ✅ 验收脚本：scripts/platform_integration_check.py（幂等/仅记录/补同步/分槽均匀，7/7 通过）
+
+## P5 定时任务与预测 ✅
+
+- ✅ `tasks/scheduler.py`：APScheduler 注册接口 + 分片错峰执行器
+- ✅ `tasks/worker.py`：消费组主循环 + 退避重投 + 死信告警 + 优雅退出
+- ✅ jobs：brief/forecast/reconcile/expiry/review_sync/order_pull/quota_reset/monthly_ledger/token_refresh/metrics_daily
+- ✅ `forecast/restock.py`：移动平均 × 节假日 × 天气，区间输出，冷启动，命中率回退
+  - 修复：命中率按 spec 03 §6.4 落 forecast_accuracy 表（原先误存不存在的 store.setting 字段）
+- ✅ 简报/差评 prompt 模板（agent/prompts.py）
+- ✅ 单测：预测算法（含冷启动/回退）
+
+## P6 应用服务层 ✅
+
+- ✅ tenant_svc / billing_svc / quota_svc / session_svc / audit_svc / notify_svc
+- ✅ kb_svc / report_svc / forecast_svc / sync_svc（薄封装委托 rag/ 与 tasks/jobs/）
+- ✅ 导出审批流（申请/审批 + TOTP 二次确认 + L4 明文硬阻断，admin/business.py）
+- ⬜ 顾客权利请求工具（查询/更正/删除留痕）→ 移入 P8
+- ✅ RBAC + TOTP + JWT 依赖注入（api/deps.py）
+
+## P7 API 层 ✅
+
+- ✅ webhook：wechat/meituan/douyin
+- ✅ admin：auth(2fa)/tenant/store/kb/script/billing/quota/report/audit/export/gray
+- ✅ miniapp：auth/dashboard/message/brief/forecast/feedback/handoff
+- ✅ ops：health/readiness/metrics/gray/circuits（熔断查看 + 复位，网关补 reset_circuit）
+- ✅ OpenAPI 导出（scripts/export_openapi.py → docs/openapi.json，40 路径/47 操作）
+- ✅ 冒烟 20 项（tests/smoke/test_smoke.py S01-S20）
+
+## P8 安全合规加固 ✅
+
+- ✅ DataLevel 字段标注（44 模型全量 `__data_level_default__` + 例外字段 `__data_level__`）
+  + `test_all_fields_classified` / `test_l4_fields_are_encrypted_columns` CI 门禁（tests/unit/test_security_compliance.py）
+- ✅ 响应脱敏中间件（MaskingResponseMiddleware 已注册）+ 脱敏单测
+- ✅ 审计链式哈希（audit_svc.write_audit）+ detail 白名单 + 180 天清理任务
+  （tasks/jobs/audit_retention.py，每日 02:00，分批删除 audit_logs + guardrail_audit）
+- ✅ 日志 PII 过滤（structlog processor：敏感键打码 + 手机号正则）+ `test_logs_never_contain_pii`
+- ✅ 备份/恢复演练脚本（scripts/backup_check.sh 大小环比/WAL 延迟/校验和/审计事件；
+  scripts/restore_drill.py 行数基线/金额核对/审计链/解密抽样）
+- ✅ 上线安全检查单逐项验收（spec 05 §11）→ docs/security-checklist.md：
+  14 项已自动验证（测试/脚本可复现）、19 项标注生产人工验收方法与放行条件（🔒 一票否决项全列出）
+- ✅ 顾客权利请求工具（spec 05 §8：models/privacy.py + service/privacy_svc.py + api/routers/admin/privacy.py
+  + 每日 03:30 硬删任务；query 摘要/correct diff 留痕/delete 软删+30 天观察期硬删/reject 法定理由，
+  全程写 privacy.* 审计；10 个单测）
+
+## P9 部署与发布 ✅
+
+- ✅ compose dev/staging/prod 三套 override（deploy/docker-compose.override.{staging,prod}.yml，prod 密钥强制注入 + WAL 归档）
+- ✅ 灰度脚本（release.sh：发布窗口守卫周二/周四 10-17 点 → 构建/拨测 → gray/on 10% 种子门店 → 24h 后 full 全量；force 紧急通道）
+- ✅ 回滚脚本（rollback.sh：关灰度 → 切 TAG → 拨测确认）
+- ✅ 拨测脚本（probe.sh：每分钟，连 3 次失败 → 企微机器人告警）
+- ✅ 备份 cron/systemd timer（deploy/backup.cron：每日 02:00 全量 + 每小时关键表增量 + 30 天保留）
+- ✅ 发布窗口守卫（release.sh 内置，force 跳过需显式）
+
+## P10 专家评审与验收 🚧
+
+- ✅ 架构/数据/AI/平台/安全/测试六路专家代码评审（docs/review/）
+- ✅ 修复 P0 全部 12 项：
+  - 架构：异步主链路接线（worker 消费队列→编排→客服消息回发）、生产配置启动强校验、miniapp 登录 env 门禁（角色降为 staff + scope 隔离）
+  - 平台：webhook 密钥为空 fail-closed（三平台）、轮询分片调度周期改槽宽（19/20 门店不再漏拉）、SyncCursor tenant_id 修复、游标回退 24h
+  - AI：R1/R4 护栏标准话术缺失时固定兜底（不再回显原文）、R6 用向量余弦分数（raw_score）判定覆盖、会话历史 JSON 序列化修复
+  - 数据：迁移生成脚本补齐全部 32 个二级索引
+  - 测试：CI 覆盖率门禁统一 50（阶梯至 60）、guardrails 路径修正、dev 依赖补 fakeredis/pyyaml、迁移空库演练、secrets 插值
+- ✅ 修复 P1 高价值 4 项：幂等 Redis 残留时 DB 兜底（防丢消息）、熔断 60s 冷却半开恢复+成功复位、技能 Provider 异常重抛（话术库兜底生效）、日志 event/嵌套结构脱敏
+- ✅ 修复 P1 第二批 10 项：
+  - 安全：TOTP 失败补 TTL（防永久锁号）、JWT type 校验（refresh 不可当 access/无限续期）、
+    权利请求审计与业务同事务、软删顾客重新进线自动恢复（deleted_at 清空）
+  - 平台：被动回复 CDATA 分段转义（防 ]]> 注入）、游标「有数据才推进」（spec 04 §4.3）、
+    告警阈值评估注册到 worker（每分钟）
+  - AI：ops_query 顾客消息线拒绝（经营数据仅店主）、缓存 invalidate 按租户/门店索引清理
+    （原清空全平台缓存）、kb_qa Prompt 注入隔离声明（数据非指令）
+- ✅ 灰度前债务第一批（评审 P1/P2，docs/review/README.md）：
+  - 枚举对齐：platforms/models.py 新增 ORDER_STATUS_TO_DB / MSG_TYPE_TO_DB / CHANNEL_TO_DB /
+    DELIVERY_TYPE_TO_DB 映射 + order_status_to_db()，统一模型枚举 → DB CHECK 值单点转换
+  - 2FA 绑定闭环：login 未绑定分支 secret 暂存 Redis（10 分钟 TTL）+ challenge（scope=2fa）→
+    POST /admin/auth/2fa/bind 校验动态码后加密落库 totp_secret 并置 totp_enabled=True；
+    deps 拦截 scope=2fa 令牌访问资源（challenge 不可当 access）；修复 Principal 纯数字 sub 解析（user_id 恒 0）
+  - 技能上下文装配：app/agent/context.py assemble() 填充 store_name/order_info（顾客最近在途单
+    + 排队数）/order_snapshot/standard_answers（scripts.trigger_keys 命中 price/food_safety），
+    全量失败降级不阻断编排
+  - 核心链外键（8 条）：orders.customer_id / sessions.customer_id / messages.session_id /
+    messages.customer_id / order_items.order_id / agent_replies.message_id / dialog_logs.{session,message}_id
+    （SET NULL / CASCADE 按语义），迁移重生成 + 主库重放 + FK 约束核验
+- ✅ 灰度前债务第三批（结构级改造）：
+  - 非核心表外键扩展（安全子集，共 24 条 FK）：kb_versions/kb_chunks→kb_documents（CASCADE）、
+    kb_import_batches.operator_id→users、menu_items.kb_document_id→kb_documents、
+    user_store_links.user_id→users（CASCADE）、privacy_requests.customer_id→customers（SET NULL）/
+    operator_id→users、order_items.menu_item_id→menu_items、reconciliation_diffs/restock_suggestions/
+    briefings.job_run_id→scheduled_job_runs、invoices.subscription_id→subscriptions、
+    platform_accounts.key_id→encryption_keys、dialog_logs.intent_id→intents；
+    reviews.order_id / reconciliation_diffs.order_id 有意不加（评价/差异可先于本地订单到达，
+    悬挂引用是业务语义）
+  - audit_logs 月分区：模型主键改 (id, created_at)（分区键必须入主键），
+    迁移生成 PARTITION BY RANGE (created_at) + 预建当月+未来 3 个月分区；
+    ensure_audit_partitions 任务每月 1 日 00:10 幂等预建（上月兜底+未来 2 月）
+  - 密文列 TEXT→BYTEA（8 列）：users.totp_secret_enc/phone_enc、customers.phone_enc、
+    stores.phone_enc、tenants.contact_phone_enc、platform_accounts.{app_secret,access_token,refresh_token}_enc；
+    crypto 改二进制格式 b"\x01"+nonce+ct，decrypt 兼容历史 "v1:base64" TEXT 密文（旧备份可读）
+- ✅ 债务第三批验证：主库/test 库重放迁移（24 FK / 4 分区 / 8 BYTEA 列核验）、
+  206 passed、BYTEA 往返 + 旧密文兼容 + 审计落分区 + 订单链 + 分区维护幂等 E2E 全通过
+- ✅ 最终 schema 全链路 E2E 复验（web+worker，test 库）：
+  消息链（签名回调→幂等→队列→编排→落库，0 孤儿行）、2FA（BYTEA totp_secret 动态码登录 +
+  challenge 隔离）、订单链（mock 拉取→orders/items/customers+phone_mac 幂等落库）。
+  发现并修复：scheduler.register_job 把 job_kwargs 同时传 wrapper 与 add_job kwargs 的双应用 bug
+  （首个带参任务 order_pull 注册即崩溃，worker 起不来）
+- ✅ 上线安全检查单落地（docs/security-checklist.md）：14 项自动验证 / 19 项生产人工验收（含放行条件）
+- ✅ 灰度前债务第二批（评审 P1/P2）：
+  - 规则 DB 热加载（60s TTL，失败/空表沿用内置，DB 故障冷却防打库）：
+    护栏 guardrail_rule（check_in/check_out 前置 ensure）、意图 intent_rule（classify 前置
+    refresh_rules，_active_rules 切换）、路由 llm_route（gateway.chat 前置 refresh_if_stale）——
+    运营后台改规则/路由 60s 内生效，代码与表两套真相源对齐
+  - 降级状态机接线（spec 04 §6）：worker 微信回发前检查 degraded → 转 pending_actions 暂存；
+    成功/失败计入渠道健康（连续失败触发降级）；新增 channel_health job（探针每分钟驱动
+    降级/恢复 + 恢复时游标回推 degraded_since；回放每 5 分钟 FIFO 补发，72h 时效）；
+    order_pull/review_sync 轮询结果计入渠道健康统计
+  - token_refresh job 补齐（P5 误标已建）：每 6 小时扫描 active 授权，距过期 ≤7 天或已过期
+    经适配器 refresh（微信 refresh_access_token / 美团抖音 refresh_token）回写 vault
+  - 顾客手机号 HMAC 写入链路：crypto.phone_mac()（HMAC-SHA256 指纹）→ UnifiedOrder.customer_phone_mac
+    （明文不出适配器）→ 美团适配器解析时计算 → order_svc.upsert_order 落 customers.phone_mac
+    （customer_hash → phone_mac → 新建档三级归一）+ orders/order_items 幂等落库；
+    order_pull 注入真实适配器钩子 meituan_order_hook（此前订单从未落库）
+- ✅ 全量冒烟 + 护栏回归通过（206 passed）
+- ✅ 真实服务端到端冒烟（web+worker 双进程，test 库）：
+  - 链路验证：微信合法签名回调 200 → 幂等（重复 MsgId 只入库一次）→ Redis Stream 入队 →
+    worker 消费组消费 → 意图识别（mock JSON）→ 编排 84ms → messages/agent_replies/sessions 落库
+    （FK 启用状态下 messages→sessions/customer、agent_replies→messages 引用完整，0 孤儿行）
+  - 2FA E2E：首次登录返回 bind_totp_required+challenge → 错误动态码 401 → 正确动态码 bound →
+    再登录 2fa_required → 动态码登录发放令牌 → challenge 访问 /me 被 401 拦截、access 正常
+  - E2E 发现并修复 6 个问题：worker setup_logging 参数名错（进程起不来）、队列消费侧未反序列化
+    JSON 字段（content 变 str，消费无限重投）、Redis socket_timeout 小于 BLOCK_MS（长轮询空转）、
+    mock 意图场景输出非 JSON（意图识别永远降级）、RAG 版本过滤 SQL 缺 AND（向量检索不可用）、
+    AgentReply 落库用平台 msg_id 契约断裂（改用队列 message_id=messages.id）
+- ✅ 交付清单与文档同步：openapi.json 重导出（45 路径 / 52 操作，含 /admin/auth/2fa/bind）
+- ✅ 订单链路 E2E（mock 适配器，test 库）：meituan_order_hook 拉取种子订单 →
+  orders/order_items 幂等落库（重跑不增）→ customers 建档并写入 phone_mac HMAC 指纹
+  （与独立计算一致，customer_hash/phone_mac 三级归一）

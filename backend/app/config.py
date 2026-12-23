@@ -1,0 +1,139 @@
+"""应用配置：pydantic-settings 驱动，支持 .env 与环境变量。
+
+密钥安全规则（方案 6.2/9.6）：
+- 禁止任何密钥明文入库入仓；本文件只引用环境变量名，不承载任何密文。
+- 数据库/Redis/各模型厂商凭据均通过 env 注入；KMS 与加密主密钥以引用 ID 表达。
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_prefix="RA_",
+        extra="ignore",
+    )
+
+    # ---- 运行环境 ----
+    env: Literal["dev", "test", "staging", "prod"] = "dev"
+    app_name: str = "restaurant-agent"
+    api_prefix: str = "/api/v1"
+
+    # ---- HTTP ----
+    host: str = "0.0.0.0"
+    port: int = 8000
+
+    # ---- 数据库 ----
+    database_url: str = "postgresql+asyncpg://ra:ra@localhost:5432/restaurant_agent"
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_timeout: float = 30.0
+
+    # ---- Redis ----
+    redis_url: str = "redis://localhost:6379/0"
+
+    # ---- 会话与认证 ----
+    jwt_secret: str = Field(default="dev-only-change-me", description="JWT 签名密钥，生产由环境注入")
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 120
+    refresh_token_expire_days: int = 30
+
+    # ---- 字段级加密（L3/L4、平台凭证） ----
+    # 密钥引用 ID：真实主密钥存放在 KMS / 加密配置中心，本配置仅存引用。
+    crypto_key_id: str = "dev-key-001"
+    # 开发环境兜底数据密钥（base64，32 字节）；生产环境置空并强制走 KMS。
+    dev_data_key_b64: str | None = None
+
+    # ---- 大模型厂商（值均为 API Key 引用或 env 注入，禁止硬编码） ----
+    llm_timeout_sec: float = 15.0
+    llm_embed_timeout_sec: float = 30.0
+    zhipu_api_key: str = ""
+    dashscope_api_key: str = ""  # 阿里百炼（qwen 系列）
+    deepseek_api_key: str = ""
+    volc_api_key: str = ""       # 火山引擎（doubao 系列）
+    enable_mock_llm: bool = True  # dev/staging 默认 mock，避免无资质时调用真实厂商
+
+    # ---- 配额（方案 9.2） ----
+    quota_reset_day: int = 1          # 每月 1 日重置
+    store_daily_turn_limit: int = 500  # 单店单日交互上限（轮）
+    customer_session_burst: int = 30   # 同一顾客 10 分钟内会话轮数上限
+    customer_session_window_min: int = 10
+
+    # ---- 限流（方案 9.4） ----
+    tenant_qps_consult: int = 2     # 咨询应答每租户 QPS
+    tenant_qps_data: int = 1        # 数据查询每租户 QPS
+    global_concurrency: int = 32    # 全局并发池（起步期）
+    tenant_circuit_breaker_threshold: float = 0.30  # 错误率熔断阈值
+    tenant_circuit_breaker_sec: int = 600          # 熔断 10 分钟
+
+    # ---- 消息触达配额（方案 9.3） ----
+    wechat_template_daily_limit: int = 200
+    sms_daily_limit: int = 20
+
+    # ---- 平台同步（方案 5.4） ----
+    meituan_order_poll_sec: int = 300   # 美团订单 5 分钟轮询
+    review_poll_sec: int = 1800         # 评价 30 分钟轮询
+    sync_lag_alert_min: int = 30        # 同步延迟告警阈值
+    platform_http_timeout_sec: float = 10.0
+
+    # ---- 微信公众号 ----
+    wechat_token: str = ""        # 回调验签 token
+    wechat_appid: str = ""
+    wechat_secret: str = ""
+    wechat_aes_key: str = ""      # 消息加解密密钥（兼容模式）
+
+    # ---- 美团 / 抖音（服务商模式） ----
+    meituan_app_id: str = ""
+    meituan_app_secret: str = ""
+    douyin_app_id: str = ""
+    douyin_app_secret: str = ""
+
+    # ---- 监控告警 ----
+    wecom_webhook_url: str = ""   # 企业微信机器人
+    metrics_retention_days: int = 90
+
+    # ---- 备份 ----
+    backup_full_hour: int = 3     # 每日全量备份时刻（凌晨低峰）
+    backup_incr_minutes: int = 60  # 每小时增量
+
+    # ---- 灰度发布（方案 7.2） ----
+    grayscale_enabled: bool = False
+
+    @property
+    def is_prod(self) -> bool:
+        return self.env == "prod"
+
+    @model_validator(mode="after")
+    def _prod_guards(self) -> "Settings":
+        """生产环境启动强校验（评审 A3）：默认密钥/Mock/验签密钥为空直接拒绝启动。"""
+        if self.env != "prod":
+            return self
+        errors: list[str] = []
+        if not self.jwt_secret or self.jwt_secret == "dev-only-change-me" or len(self.jwt_secret) < 32:
+            errors.append("RA_JWT_SECRET 必须为 ≥32 字节随机值（禁默认值）")
+        if self.enable_mock_llm:
+            errors.append("RA_ENABLE_MOCK_LLM 生产必须为 false")
+        if not self.wechat_token:
+            errors.append("RA_WECHAT_TOKEN 必须配置（否则微信回调验签 fail-open）")
+        if not self.meituan_app_secret:
+            errors.append("RA_MEITUAN_APP_SECRET 必须配置（否则美团回调验签 fail-open）")
+        if not self.douyin_app_secret:
+            errors.append("RA_DOUYIN_APP_SECRET 必须配置（否则抖音回调验签 fail-open）")
+        if not self.dev_data_key_b64:
+            errors.append("RA_DEV_DATA_KEY_B64 必须配置（字段级加密数据密钥；生产应由 KMS 注入）")
+        if errors:
+            raise ValueError("生产配置校验失败：\n  - " + "\n  - ".join(errors))
+        return self
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

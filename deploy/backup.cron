@@ -1,0 +1,38 @@
+# 备份定时任务（spec 05 §10：每日全量 02:00 + 每小时关键表逻辑增量 + 每日备份检查）。
+# 二选一：systemd timer（推荐）或 crontab。
+
+# ============ 方案 A：systemd（推荐）============
+# /etc/systemd/system/ra-backup.service
+#   [Unit]
+#   Description=Restaurant-agent DB backup (daily full)
+#   [Service]
+#   Type=oneshot
+#   User=ra
+#   Environment=BACKUP_DIR=/var/backups/restaurant-agent
+#   Environment=APP_ROOT=/opt/restaurant-agent/backend
+#   ExecStart=/bin/bash -c 'pg_dump -Fc -f $BACKUP_DIR/ra_$(date +%%F).dump restaurant_agent && $APP_ROOT/scripts/backup_check.sh'
+#
+# /etc/systemd/system/ra-backup.timer
+#   [Unit]
+#   Description=Daily 02:00 backup
+#   [Timer]
+#   OnCalendar=*-* 02:00:00
+#   Persistent=true
+#   [Install]
+#   WantedBy=timers.target
+#
+# 启用：systemctl daemon-reload && systemctl enable --now ra-backup.timer
+#
+# 每小时关键表逻辑增量（customer/order/audit_log）：
+# /etc/systemd/system/ra-backup-hourly.timer 用 OnCalendar=hourly，
+# Service ExecStart=pg_dump -Fc --table=customers --table=orders --table=audit_logs ...
+
+# ============ 方案 B：crontab ============
+# 每日全量 02:00 + 备份检查
+0 2 * * * cd /opt/restaurant-agent && pg_dump -Fc -f /var/backups/restaurant-agent/ra_$(date +\%F).dump restaurant_agent && bash deploy/../backend/scripts/backup_check.sh >> /var/log/ra-backup.log 2>&1
+# 每小时关键表增量
+0 * * * * pg_dump -Fc --table=customers --table=orders --table=audit_logs -f /var/backups/restaurant-agent/hourly_$(date +\%F_%H).dump restaurant_agent >> /var/log/ra-backup.log 2>&1
+# 每分钟拨测
+* * * * * bash /opt/restaurant-agent/deploy/probe.sh >> /var/log/ra-probe.log 2>&1
+# 备份保留 30 天清理（每日 03:00）
+0 3 * * * find /var/backups/restaurant-agent -name "*.dump" -mtime +30 -delete

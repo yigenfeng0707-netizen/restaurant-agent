@@ -1,0 +1,32 @@
+#!/bin/sh
+# 魔搭创空间入口：单容器内拉起 PostgreSQL + Redis + worker + web（7860）。
+# 演示/体验环境：数据不持久（空间重建即重置），密钥每次启动随机生成。
+set -e
+
+export RA_DATABASE_URL="${RA_DATABASE_URL:-postgresql+asyncpg://ra:ra@127.0.0.1:5432/restaurant_agent}"
+export RA_REDIS_URL="${RA_REDIS_URL:-redis://127.0.0.1:6379/0}"
+
+# 数据密钥：未注入则每次启动随机生成（演示环境无持久加密数据）
+if [ -z "$RA_DEV_DATA_KEY_B64" ]; then
+  export RA_DEV_DATA_KEY_B64="$(python -c 'import os,base64;print(base64.b64encode(os.urandom(32)).decode())')"
+fi
+
+echo "[space] 启动 PostgreSQL"
+pg_ctlcluster 15 main start 2>/dev/null || service postgresql start || postgres --version
+sleep 2
+su postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='ra'\" | grep -q 1 || psql -c \"CREATE USER ra WITH PASSWORD 'ra' SUPERUSER;\""
+su postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='restaurant_agent'\" | grep -q 1 || createdb -O ra restaurant_agent"
+
+echo "[space] 启动 Redis"
+redis-server --daemonize yes --port 6379 --save "" --appendonly no
+
+echo "[space] 数据库迁移 + 种子数据"
+cd /app
+alembic upgrade head
+python -m app.core.seeds || echo "[space] 种子数据已存在，跳过"
+
+echo "[space] 启动 worker（后台）"
+python -m app.tasks.worker > /tmp/worker.log 2>&1 &
+
+echo "[space] 启动 web（0.0.0.0:7860）"
+exec uvicorn app.main:app --host 0.0.0.0 --port "${RA_PORT:-7860}"

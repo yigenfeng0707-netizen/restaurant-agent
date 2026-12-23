@@ -1,0 +1,122 @@
+"""种子数据（spec 02 §8 seeds）：路由表、六条护栏、意图规则、兜底话术。
+
+幂等执行：INSERT ... ON CONFLICT DO NOTHING / UPDATE（pg_insert，JSONB 走 ORM 类型绑定）。
+执行入口：`python -m app.core.seeds`（部署后 / 沙箱初始化时运行）。
+"""
+
+from __future__ import annotations
+
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app.db.session import AsyncSessionFactory
+from app.llm.gateway.router import DEFAULT_ROUTES
+from app.models.ai import GuardrailRule, IntentRule, LlmRoute
+from app.models.kb import Script
+
+# 意图规则（spec 03 §2.2 内置规则）
+INTENT_RULES = [
+    ("urge_order", "催单|还没到|多久能到|出餐了吗|超时|怎么还没", 1.0, 100),
+    ("reserve", "预订|预约|订位|订个|留座|几位|今晚有位", 1.0, 90),
+    ("complain", "投诉|差评|难吃|不卫生|拉肚子|退款|赔偿|态度差", 1.2, 95),
+    ("escalate", "拉肚子|食物中毒|过敏|恶心|头晕|不舒服", 2.0, 200),
+    ("consult", "多少钱|价格|价位|人均|优惠|打折|套餐", 1.0, 80),
+    ("ops_query", "今日营收|营业额|日报|简报|备货|库存|明天进多少货", 1.0, 70),
+    ("chitchat", "你好|在吗|谢谢|再见", 0.5, 60),
+]
+
+# 兜底话术（每场景至少一条——话术库直答零模型路径的前提，spec 03 §8.3）
+SEED_SCRIPTS = [
+    ("greeting", ["你好", "在吗", "有人吗"], "您好，欢迎光临！请问有什么可以帮您？"),
+    ("complaint", ["投诉", "难吃", "态度差"], "非常抱歉给您带来不好的体验，已为您记录并转交门店负责人，我们会尽快处理并给您回复。"),
+    ("refund", ["退款", "退钱", "赔偿"], "您的问题我们已记录，门店负责人会尽快与您联系处理，请放心。"),
+    ("fallback", ["人工", "客服", "老板"], "这个问题我帮您转接门店负责人，请稍等，马上为您处理。"),
+]
+
+
+async def seed_llm_routes(session) -> None:  # type: ignore[no-untyped-def]
+    for scene, route in DEFAULT_ROUTES.items():
+        await session.execute(
+            pg_insert(LlmRoute)
+            .values(
+                scene=scene,
+                primary_model=route.primary_model,
+                fallback_chain=list(route.fallback_chain),
+                cache_ttl_sec=route.cache_ttl_sec,
+                priority=route.priority,
+                enabled=True,
+            )
+            .on_conflict_do_update(
+                index_elements=["scene"],
+                set_={
+                    "primary_model": route.primary_model,
+                    "fallback_chain": list(route.fallback_chain),
+                    "cache_ttl_sec": route.cache_ttl_sec,
+                    "priority": route.priority,
+                },
+            )
+        )
+
+
+async def seed_intent_rules(session) -> None:  # type: ignore[no-untyped-def]
+    for intent, pattern, weight, priority in INTENT_RULES:
+        await session.execute(
+            pg_insert(IntentRule)
+            .values(
+                intent=intent, pattern=pattern, is_regex=False,
+                weight=weight, priority=priority, enabled=True,
+            )
+            .on_conflict_do_nothing()
+        )
+
+
+async def seed_guardrail_rules(session) -> None:  # type: ignore[no-untyped-def]
+    """六条护栏默认规则（CI 校验全部 enabled；结构对齐 GuardrailRule 表）。"""
+    from app.agent.guardrail import default_rules  # 延迟导入（规则引擎）
+
+    for rule in default_rules():
+        await session.execute(
+            pg_insert(GuardrailRule)
+            .values(
+                code=rule["code"], name=rule["name"], enabled=True, order_no=rule["order_no"],
+                keywords=list(rule["keywords"]), regexes=list(rule["regexes"]),
+                conditions=rule.get("conditions") or {}, actions=list(rule["actions"]),
+            )
+            .on_conflict_do_update(
+                index_elements=["code"],
+                set_={
+                    "order_no": rule["order_no"],
+                    "keywords": list(rule["keywords"]),
+                    "regexes": list(rule["regexes"]),
+                    "conditions": rule.get("conditions") or {},
+                    "actions": list(rule["actions"]),
+                },
+            )
+        )
+
+
+async def seed_scripts(session, tenant_id: int = 1, store_id: int = 1) -> None:  # type: ignore[no-untyped-def]
+    for scene, keys, content in SEED_SCRIPTS:
+        await session.execute(
+            pg_insert(Script)
+            .values(
+                tenant_id=tenant_id, store_id=store_id, scene=scene,
+                trigger_keys=keys, content=content, version_no=1, is_active=True,
+            )
+            .on_conflict_do_nothing()
+        )
+
+
+async def run() -> None:
+    async with AsyncSessionFactory() as session:
+        await seed_llm_routes(session)
+        await seed_intent_rules(session)
+        await seed_guardrail_rules(session)
+        await seed_scripts(session)
+        await session.commit()
+        print("[seed] 种子数据完成（路由 7 / 护栏 6 / 意图 7 / 话术 4）")
+
+
+if __name__ == "__main__":
+    import asyncio
+
+    asyncio.run(run())
