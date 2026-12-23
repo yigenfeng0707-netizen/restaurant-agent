@@ -84,3 +84,7 @@ strict = false
 ignore_missing_imports = true
 warn_unused_ignores = false
 plugins = ["pydantic.mypy"]
+
+[tool.setuptools]
+# 显式声明包：排除 alembic/ 等非发布目录（flat-layout 多顶层包歧义）
+packages = ["app"]
