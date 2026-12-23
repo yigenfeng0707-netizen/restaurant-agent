@@ -1,0 +1,64 @@
+# 部署到魔搭创空间（GitHub Actions 自动化）
+
+> 链路：`git push main` → GitHub Actions（CI 通过后）→ 强推到魔搭空间 git 仓库 → 魔搭自动构建 Docker 镜像并运行。
+
+## 一次性配置（约 5 分钟）
+
+### 1. 创建魔搭空间
+
+1. 登录 [modelscope.cn](https://modelscope.cn) → 顶部「创建」→ **创建空间**；
+2. 空间名称填 `restaurant-agent`（可自定义，与下文 secret 一致即可）；
+3. **SDK 类型选「Docker」**（空白模板即可）；
+4. 创建后记下空间归属（个人空间即你的用户名）与空间名。
+
+### 2. 获取魔搭访问令牌
+
+魔搭网页 → 头像 → **访问令牌（Access Token）** → 新建令牌并复制（只显示一次）。
+
+### 3. 配置 GitHub 仓库 Secrets
+
+仓库页 → Settings → Secrets and variables → Actions → New repository secret，逐条添加：
+
+| Secret 名 | 值 |
+|---|---|
+| `MS_USERNAME` | 魔搭账号用户名（git 认证用） |
+| `MS_TOKEN` | 上一步创建的访问令牌 |
+| `MS_OWNER` | 空间归属（个人空间 = 用户名） |
+| `MS_SPACE` | 空间名（如 `restaurant-agent`） |
+
+## 自动部署
+
+配置完成后，每次 `git push main` 自动触发：
+
+1. **CI**（`.github/workflows/ci.yml`）：ruff → 单测（覆盖率 ≥50%）→ 护栏回归 → 镜像构建；
+2. **Deploy to ModelScope**（`.github/workflows/deploy-modelscope.yml`）：
+   - 把 `deploy/Dockerfile.modelscope` 复制为空间仓库根目录的 `Dockerfile`（魔搭约定）；
+   - 强推到魔搭空间 git 仓库，魔搭自动构建镜像并启动。
+
+也可以在 Actions 页手动触发（`workflow_dispatch`）。
+
+## 空间镜像说明
+
+`deploy/Dockerfile.modelscope` 是**单容器自包含**镜像（创空间无 sidecar）：
+
+- 内置 PostgreSQL 16 + Redis 7，容器启动时自动建库/跑迁移/灌种子；
+- web（uvicorn，**监听 7860**，魔搭平台转发端口）+ worker（后台进程）同容器；
+- LLM 默认 mock 模式（`RA_ENABLE_MOCK_LLM=true`），无厂商资质也能完整体验对话链路；
+- 数据密钥每次启动随机生成（演示环境无持久加密数据）；
+- **数据不持久**：空间重建/重启后数据库重置。
+
+## 手动触发部署（本地直推）
+
+```bash
+cp deploy/Dockerfile.modelscope Dockerfile
+git push --force "https://<MS_USERNAME>:<MS_TOKEN>@www.modelscope.cn/spaces/<MS_OWNER>/<MS_SPACE>.git" HEAD:main
+```
+
+## 故障排查
+
+| 现象 | 处理 |
+|---|---|
+| Actions 报「payments have failed」 | 私有仓库 Actions 受额度限制；仓库已转公开（免费），或到 Billing 修复 |
+| 魔搭构建失败 | 空间页「构建日志」tab 查看；常见为 Dockerfile 路径/端口不对 |
+| 空间访问 502 | 应用须监听 **7860**；检查空间日志中 uvicorn 是否启动 |
+| push 到魔搭 401 | 检查 `MS_TOKEN` 是否有效、`MS_USERNAME` 是否为魔搭用户名 |

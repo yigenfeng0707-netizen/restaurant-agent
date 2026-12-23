@@ -73,7 +73,7 @@ jobs:
         run: pytest tests -q --cov=app --cov-report=term-missing --cov-fail-under=50
       - name: 护栏测试集全量回归（≥100 条，独立门禁）
         working-directory: backend
-        run: pytest tests/guardrail -m guardrail -q
+        run: pytest tests/guardrail -m guardrail -q --no-cov  # 独立门禁：按用例数计，不套全局覆盖率
 
   build:
     needs: [lint, unit-test]
