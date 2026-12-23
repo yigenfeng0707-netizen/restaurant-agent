@@ -84,7 +84,7 @@ jobs:
       - name: 构建生产镜像
         run: docker build -f deploy/Dockerfile -t restaurant-agent:${{ github.sha }} .
       - name: Trivy 镜像 CVE 基线扫描（spec 05 §11）
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: restaurant-agent:${{ github.sha }}
           severity: HIGH,CRITICAL
