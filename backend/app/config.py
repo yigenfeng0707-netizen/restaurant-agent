@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     dashscope_api_key: str = ""  # 阿里百炼（qwen 系列）
     deepseek_api_key: str = ""
     volc_api_key: str = ""       # 火山引擎（doubao 系列）
+    scnet_api_key: str = ""      # 国家超算互联网 SCNet（Anthropic 协议）
+    scnet_base_url: str = "https://api.scnet.cn/api/llm/anthropic/v1/messages"
+    scnet_model: str = "SCNet-Max"
     enable_mock_llm: bool = True  # dev/staging 默认 mock，避免无资质时调用真实厂商
 
     # ---- 配额（方案 9.2） ----

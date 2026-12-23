@@ -103,6 +103,7 @@ class ProviderProfile:
     model_map: dict[str, str] = field(default_factory=dict)
     extra_body: dict[str, Any] = field(default_factory=dict)
     embed_model: str | None = None
+    protocol: str = "openai"  # openai | anthropic
 
 
 def map_http_error(provider: str, status: int, body: str) -> ProviderError:
@@ -242,6 +243,154 @@ class OpenAICompatProvider:
     async def _post(self, path: str, payload: dict, timeout: float) -> dict:
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(f"{self.profile.base_url}{path}", json=payload, headers=self._auth_headers())
+        if resp.status_code != 200:
+            raise map_http_error(self.profile.name, resp.status_code, resp.text)
+        return resp.json()
+
+
+class AnthropicCompatProvider:
+    """Anthropic Messages 协议适配（/v1/messages），如国家超算互联网 SCNet。
+
+    与 OpenAI 兼容层的差异：system 独立于 messages；鉴权用 x-api-key；响应为
+    content 块数组（推理模型含 thinking 块，只取 text）；usage 字段名不同。
+    """
+
+    ANTHROPIC_VERSION = "2023-06-01"
+
+    def __init__(self, profile: ProviderProfile) -> None:
+        self.profile = profile
+        self.name = profile.name
+
+    def _resolve_model(self, model: str | None) -> str:
+        if model:
+            return self.profile.model_map.get(model, model)
+        return self.profile.default_model
+
+    @staticmethod
+    def _split_system(messages: list[ChatMessage]) -> tuple[str, list[ChatMessage]]:
+        system = "\n".join(m.content for m in messages if m.role == "system")
+        rest = [m for m in messages if m.role != "system"]
+        return system, rest
+
+    async def chat(self, req: ChatRequest) -> ChatResponse:
+        system, msgs = self._split_system(req.messages)
+        payload: dict[str, Any] = {
+            "model": self._resolve_model(req.model),
+            "max_tokens": req.max_tokens,
+            "temperature": req.temperature,
+            "messages": [m.model_dump() for m in msgs],
+            "stream": False,
+        }
+        if system:
+            payload["system"] = system
+        payload.update(self.profile.extra_body)
+
+        last_err: Exception | None = None
+        for attempt in range(req.retry + 1):
+            try:
+                resp = await self._post("", payload, timeout=req.timeout)
+                return self._map_response(resp, payload["model"])
+            except ProviderError as e:
+                if e.code in (ProviderErrorCode.AUTH_ERROR, ProviderErrorCode.CONTENT_FILTER):
+                    raise
+                last_err = e
+                if e.code == ProviderErrorCode.RATE_LIMIT:
+                    await asyncio.sleep(min(2**attempt, 8))
+                else:
+                    await asyncio.sleep(req.retry_backoff * (2**attempt))
+            except (httpx.TimeoutException, TimeoutError) as e:
+                last_err = e
+                await asyncio.sleep(req.retry_backoff * (2**attempt))
+        raise ProviderError(
+            self.profile.name,
+            ProviderErrorCode.TIMEOUT if isinstance(last_err, TimeoutError) else ProviderErrorCode.UPSTREAM_5XX,
+            str(last_err),
+        ) from last_err
+
+    def _map_response(self, raw: dict, model: str) -> ChatResponse:
+        content = "".join(
+            block.get("text", "") for block in raw.get("content", []) if block.get("type") == "text"
+        )
+        usage_raw = raw.get("usage") or {}
+        prompt_tokens = usage_raw.get("input_tokens", 0)
+        completion_tokens = usage_raw.get("output_tokens", 0)
+        usage = Usage(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=usage_raw.get("total_tokens", prompt_tokens + completion_tokens),
+        )
+        if usage.total_tokens == 0:
+            usage.total_tokens = prompt_tokens + len(content) // 3
+            usage.estimated = True
+        return ChatResponse(
+            content=content,
+            usage=usage,
+            model=raw.get("model", model),
+            provider=self.profile.name,
+            finish_reason=raw.get("stop_reason", "stop"),
+        )
+
+    async def chat_stream(self, req: ChatRequest) -> AsyncIterator[str]:
+        system, msgs = self._split_system(req.messages)
+        payload: dict[str, Any] = {
+            "model": self._resolve_model(req.model),
+            "max_tokens": req.max_tokens,
+            "temperature": req.temperature,
+            "messages": [m.model_dump() for m in msgs],
+            "stream": True,
+        }
+        if system:
+            payload["system"] = system
+        payload.update(self.profile.extra_body)
+        async with httpx.AsyncClient(timeout=req.timeout) as client, client.stream(
+            "POST", self.profile.base_url, json=payload, headers=self._auth_headers()
+        ) as resp:
+            if resp.status_code != 200:
+                body = await resp.aread()
+                raise map_http_error(self.profile.name, resp.status_code, body.decode("utf-8", "ignore"))
+            # Anthropic SSE：event 行 + data 行 + 空行结束一个事件；只转发 text_delta
+            data_line: str | None = None
+            async for line in resp.aiter_lines():
+                if line.startswith("data: "):
+                    data_line = line[6:]
+                    continue
+                if line.startswith("event:"):
+                    continue
+                if not line.strip():
+                    if data_line is None:
+                        continue
+                    import json
+
+                    chunk = json.loads(data_line)
+                    data_line = None
+                    delta = chunk.get("delta") or {}
+                    if delta.get("type") == "text_delta" and delta.get("text"):
+                        yield delta["text"]
+
+    async def embed(self, req: EmbedRequest) -> EmbedResponse:
+        raise ProviderError(self.profile.name, ProviderErrorCode.UNKNOWN, "该 provider 未配置嵌入模型")
+
+    async def health(self) -> bool:
+        try:
+            await self._post("", {
+                "model": self.profile.default_model,
+                "max_tokens": 1,
+                "messages": [ChatMessage(role="user", content="ping").model_dump()],
+            }, timeout=5.0)
+            return True
+        except Exception:
+            return False
+
+    def _auth_headers(self) -> dict[str, str]:
+        return {
+            "x-api-key": self.profile.api_key,
+            "anthropic-version": self.ANTHROPIC_VERSION,
+            "Content-Type": "application/json",
+        }
+
+    async def _post(self, path: str, payload: dict, timeout: float) -> dict:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(self.profile.base_url, json=payload, headers=self._auth_headers())
         if resp.status_code != 200:
             raise map_http_error(self.profile.name, resp.status_code, resp.text)
         return resp.json()

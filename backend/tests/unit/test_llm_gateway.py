@@ -27,8 +27,8 @@ def test_cost_free_model_zero():
 
 def test_route_chain_and_priority():
     router = Router()
-    assert router.get_route("customer_chat").primary_model == "glm-4.5-flash"
-    assert router.get_route("customer_chat").fallback_chain == ["qwen-flash", "doubao-lite"]
+    assert router.get_route("customer_chat").primary_model == "scnet-max"
+    assert router.get_route("customer_chat").fallback_chain == ["glm-4.5-flash", "qwen-flash"]
     assert router.get_route("customer_chat").priority == "high"
     assert router.get_route("marketing_copy").priority == "low"
 
@@ -36,9 +36,9 @@ def test_route_chain_and_priority():
 def test_route_skip_circuit():
     """熔断模型剔除后走降级链；全链路故障抛错。"""
     router = Router()
-    assert router.resolve_chain("customer_chat", skip_circuit={"glm-4.5-flash"}) == ["qwen-flash", "doubao-lite"]
+    assert router.resolve_chain("customer_chat", skip_circuit={"scnet-max"}) == ["glm-4.5-flash", "qwen-flash"]
     with pytest.raises(RuntimeError):
-        router.resolve_chain("customer_chat", skip_circuit={"glm-4.5-flash", "qwen-flash", "doubao-lite"})
+        router.resolve_chain("customer_chat", skip_circuit={"scnet-max", "glm-4.5-flash", "qwen-flash"})
 
 
 def test_route_quota_downgrade():

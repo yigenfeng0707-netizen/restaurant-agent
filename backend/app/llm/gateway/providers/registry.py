@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator
 
 from app.config import get_settings
 from app.llm.gateway.providers.base import (
+    AnthropicCompatProvider,
     ChatRequest,
     ChatResponse,
     EmbedRequest,
@@ -58,6 +59,14 @@ PROVIDER_PROFILES: dict[str, ProviderProfile] = {
         api_key=_settings.volc_api_key,
         default_model="doubao-lite-4k",
         model_map={"doubao-lite": "doubao-lite-4k"},
+    ),
+    "scnet": ProviderProfile(
+        name="scnet",
+        base_url=_settings.scnet_base_url,
+        api_key=_settings.scnet_api_key,
+        default_model=_settings.scnet_model,
+        model_map={"scnet-max": _settings.scnet_model},
+        protocol="anthropic",
     ),
 }
 
@@ -131,6 +140,8 @@ def get_provider(name: str) -> LLMProvider:
     profile = PROVIDER_PROFILES.get(name)
     if profile is None or not profile.api_key:
         return MockProvider()
+    if profile.protocol == "anthropic":
+        return AnthropicCompatProvider(profile)
     return OpenAICompatProvider(profile)
 
 

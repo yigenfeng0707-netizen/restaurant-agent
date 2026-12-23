@@ -42,19 +42,20 @@ class Route:
     enabled: bool = True
 
 
-# 内置路由表（价格口径 2026-11）
+# 内置路由表（价格口径 2026-11；主模型已切换 SCNet-Max，原厂商降为 fallback）
 DEFAULT_ROUTES: dict[SceneKey, Route] = {
-    "customer_chat": Route("customer_chat", "glm-4.5-flash", ["qwen-flash", "doubao-lite"], 7200, "high"),
-    "review_reply": Route("review_reply", "qwen-flash", ["glm-4.5-flash"], 86400, "medium"),
-    "daily_brief": Route("daily_brief", "qwen-plus", ["deepseek-chat", "qwen-flash"], 43200, "low"),
-    "ops_qa": Route("ops_qa", "deepseek-chat", ["qwen-plus"], 21600, "medium"),
-    "intent_classify": Route("intent_classify", "qwen-flash", ["glm-4.5-flash"], 3600, "high"),
+    "customer_chat": Route("customer_chat", "scnet-max", ["glm-4.5-flash", "qwen-flash"], 7200, "high"),
+    "review_reply": Route("review_reply", "scnet-max", ["qwen-flash", "glm-4.5-flash"], 86400, "medium"),
+    "daily_brief": Route("daily_brief", "scnet-max", ["qwen-plus", "deepseek-chat"], 43200, "low"),
+    "ops_qa": Route("ops_qa", "scnet-max", ["deepseek-chat", "qwen-plus"], 21600, "medium"),
+    "intent_classify": Route("intent_classify", "scnet-max", ["qwen-flash", "glm-4.5-flash"], 3600, "high"),
     "embedding": Route("embedding", "text-embedding-v3", ["local-minilm"], 0, "medium"),
-    "marketing_copy": Route("marketing_copy", "qwen-flash", ["glm-4.5-flash"], 86400, "low"),
+    "marketing_copy": Route("marketing_copy", "scnet-max", ["qwen-flash", "glm-4.5-flash"], 86400, "low"),
 }
 
 # 模型 → provider 名映射（模型 ID 落在配置层，改价只改配置）
 MODEL_PROVIDER: dict[str, str] = {
+    "scnet-max": "scnet",
     "glm-4.5-flash": "glm",
     "qwen-flash": "qwen",
     "qwen-plus": "qwen",
