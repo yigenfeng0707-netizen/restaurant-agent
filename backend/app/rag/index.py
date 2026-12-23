@@ -199,7 +199,7 @@ async def embed_store_docs(
                     await session.commit()
                 last_error = None
                 break
-            except Exception as exc:  # noqa: BLE001 - 网关/DB 均需退避重试
+            except Exception as exc:
                 last_error = exc
                 if attempt >= EMBED_MAX_RETRY - 1:
                     break
@@ -258,7 +258,7 @@ async def hybrid_search(
     try:
         vectors, _, _ = await gateway.embed([q], tenant_id, scene="embedding")
         vec_str = _vec_to_str(vectors[0])
-    except Exception as exc:  # noqa: BLE001 - 检索降级而非失败
+    except Exception as exc:
         logger.warning("查询向量化失败，降级全文+结构化检索", tenant_id=tenant_id, error=str(exc))
         vec_str = None
 

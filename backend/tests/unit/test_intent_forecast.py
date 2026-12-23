@@ -5,11 +5,9 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 import pytest
-
 from app.agent.intent import classify, rule_classify
 from app.forecast.restock import DayQty, guess_holiday_factor, predict_qty
 from app.tasks.scheduler import time_slot
-
 
 # ---- 意图识别（规则层，S04 的 5 类典型意图） ----
 

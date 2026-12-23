@@ -8,10 +8,10 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
@@ -30,7 +30,7 @@ QUOTA_BUFFER_TTL_SEC = 35 * 86400  # ra:quota:{tid}:{ym} 缓冲 35 天
 
 
 def _period(now: datetime | None = None) -> tuple[int, int]:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     return now.year, now.month
 
 
@@ -65,7 +65,7 @@ class QuotaService(QuotaGate, UsageSink):
             if cached is not None:
                 quota = await self._quota_limit(tenant_id)
                 return int(cached), quota
-        except Exception:  # noqa: BLE001 - Redis 不可用时降级 DB
+        except Exception:
             pass
         async with AsyncSessionFactory() as session:
             row = await session.execute(
@@ -146,7 +146,7 @@ class QuotaService(QuotaGate, UsageSink):
             pipe.hincrby(key, "hits", 1 if cache_hit else 0)
             pipe.expire(key, QUOTA_BUFFER_TTL_SEC)
             await pipe.execute()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("配额 Redis 缓冲失败", error=str(exc))
 
         # 日环比 3 倍告警（方案 10.3 费用异常）

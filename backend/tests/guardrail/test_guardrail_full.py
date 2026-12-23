@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from app.agent.guardrail import GuardrailEngine
 from app.agent.state import DialogContext
 
@@ -31,15 +30,15 @@ CASES = load_guardrail_cases()
 
 def _ctx(case: dict) -> DialogContext:
     overrides = case.get("ctx_overrides") or {}
-    defaults = dict(
-        tenant_id=1, store_id=1,
-        store_open=overrides.get("store_open", True),
-        is_night=overrides.get("is_night", False),
-        staff_on_duty=overrides.get("staff_on_duty", True),
-        rag_top_score=overrides.get("rag_top_score", 0.0),
-        intent_confidence=overrides.get("intent_confidence", 0.0),
-        standard_answers=overrides.get("standard_answers", {}),
-    )
+    defaults = {
+        "tenant_id": 1, "store_id": 1,
+        "store_open": overrides.get("store_open", True),
+        "is_night": overrides.get("is_night", False),
+        "staff_on_duty": overrides.get("staff_on_duty", True),
+        "rag_top_score": overrides.get("rag_top_score", 0.0),
+        "intent_confidence": overrides.get("intent_confidence", 0.0),
+        "standard_answers": overrides.get("standard_answers", {}),
+    }
     return DialogContext(**defaults)
 
 

@@ -154,7 +154,7 @@ class Alerter:
                 resp = await client.post(self.webhook_url, json=payload)
             resp.raise_for_status()
             return True
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.error("告警发送失败", title=title, error=str(exc))
             return False
 
@@ -200,7 +200,7 @@ async def run_alert_loop(stop: asyncio.Event | None = None) -> None:
     while stop is None or not stop.is_set():
         try:
             await evaluate_and_alert()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.error("告警评估异常", error=str(exc))
         await asyncio.sleep(60)
 

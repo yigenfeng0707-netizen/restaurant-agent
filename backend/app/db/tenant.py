@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-from contextvars import ContextVar
-
 from sqlalchemy import event, inspection
 from sqlalchemy.orm import Session, with_loader_criteria
 

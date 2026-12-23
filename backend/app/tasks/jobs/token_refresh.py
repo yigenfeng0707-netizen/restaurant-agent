@@ -6,7 +6,7 @@ refresh 刷新并回写 vault（加密落库）；刷新失败记告警（凭证
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -48,7 +48,7 @@ def _adapter_for(channel: Channel):
 
 async def run_token_refresh() -> dict:
     """凭证刷新主入口：对临期/过期账号执行 refresh，返回 {checked, refreshed, failed}。"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     threshold = now + REFRESH_WINDOW
     checked = refreshed = failed = 0
 
@@ -71,7 +71,7 @@ async def run_token_refresh() -> dict:
             continue
         expires_at = account.token_expires_at
         if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
+            expires_at = expires_at.replace(tzinfo=UTC)
         if expires_at > threshold:
             continue  # 未临期
         checked += 1
@@ -104,7 +104,7 @@ async def run_token_refresh() -> dict:
                 "平台凭证已刷新",
                 tenant_id=account.tenant_id, store_id=account.store_id, platform=account.platform,
             )
-        except Exception as e:  # noqa: BLE001 - 单账号失败不阻断其余账号
+        except Exception as e:
             failed += 1
             logger.warning(
                 "平台凭证刷新失败",

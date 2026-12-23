@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, AsyncIterator, Protocol
+from typing import Any, Protocol
 
 import httpx
 from pydantic import BaseModel, Field
@@ -196,24 +197,23 @@ class OpenAICompatProvider:
             "stream": True,
         }
         payload.update(self.profile.extra_body)
-        async with httpx.AsyncClient(timeout=req.timeout) as client:
-            async with client.stream(
-                "POST",
-                f"{self.profile.base_url}/chat/completions",
-                json=payload,
-                headers=self._auth_headers(),
-            ) as resp:
-                if resp.status_code != 200:
-                    body = await resp.aread()
-                    raise map_http_error(self.profile.name, resp.status_code, body.decode("utf-8", "ignore"))
-                async for line in resp.aiter_lines():
-                    if line.startswith("data: ") and line.strip() != "data: [DONE]":
-                        import json
+        async with httpx.AsyncClient(timeout=req.timeout) as client, client.stream(
+            "POST",
+            f"{self.profile.base_url}/chat/completions",
+            json=payload,
+            headers=self._auth_headers(),
+        ) as resp:
+            if resp.status_code != 200:
+                body = await resp.aread()
+                raise map_http_error(self.profile.name, resp.status_code, body.decode("utf-8", "ignore"))
+            async for line in resp.aiter_lines():
+                if line.startswith("data: ") and line.strip() != "data: [DONE]":
+                    import json
 
-                        chunk = json.loads(line[6:])
-                        delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
-                        if delta.get("content"):
-                            yield delta["content"]
+                    chunk = json.loads(line[6:])
+                    delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                    if delta.get("content"):
+                        yield delta["content"]
 
     async def embed(self, req: EmbedRequest) -> EmbedResponse:
         if not self.profile.embed_model:
@@ -233,7 +233,7 @@ class OpenAICompatProvider:
                 "max_tokens": 1,
             }, timeout=5.0)
             return True
-        except Exception:  # noqa: BLE001
+        except Exception:
             return False
 
     def _auth_headers(self) -> dict[str, str]:

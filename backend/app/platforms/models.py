@@ -92,7 +92,7 @@ class OrderStatus(StrEnum):
 
 
 # 评审债务：统一模型枚举 → DB CHECK 值映射（orders_status_check: placed/paid/delivered/completed/canceled/refunded）
-ORDER_STATUS_TO_DB: dict["OrderStatus", str] = {
+ORDER_STATUS_TO_DB: dict[OrderStatus, str] = {
     OrderStatus.PENDING: "placed",
     OrderStatus.CONFIRMED: "paid",
     OrderStatus.COOKING: "paid",
@@ -114,7 +114,7 @@ MSG_TYPE_TO_DB: dict[str, str] = {
 }
 
 # 渠道 → sess_channel_check（wechat_mp/wechat_mini/meituan/eleme/douyin_wm/web/api）
-CHANNEL_TO_DB: dict["Channel", str] = {
+CHANNEL_TO_DB: dict[Channel, str] = {
     Channel.WECHAT_OFFICIAL: "wechat_mp",
     Channel.MEITUAN: "meituan",
     Channel.DOUYIN: "douyin_wm",
@@ -132,7 +132,7 @@ DELIVERY_TYPE_TO_DB: dict[str, str] = {
 }
 
 
-def order_status_to_db(status: "OrderStatus") -> str:
+def order_status_to_db(status: OrderStatus) -> str:
     """统一订单状态 → orders.status DB 值（未映射时保守落 placed）。"""
     return ORDER_STATUS_TO_DB.get(status, "placed")
 

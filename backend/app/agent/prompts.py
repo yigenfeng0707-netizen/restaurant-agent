@@ -150,7 +150,7 @@ def render(template: str, **vars: object) -> str:
     """
     try:
         return _formatter.format(template, **vars)
-    except Exception:  # noqa: BLE001 - 渲染失败不影响主流程
+    except Exception:
         return template
 
 

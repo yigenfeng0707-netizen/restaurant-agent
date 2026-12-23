@@ -6,7 +6,6 @@ from decimal import Decimal
 
 import fakeredis.aioredis
 import pytest
-
 from app.llm.gateway.cache import build_cache_key
 from app.llm.gateway.cost import CACHE_COST_RATIO, estimate_cost_yuan
 from app.llm.gateway.providers.base import ChatRequest, EmbedRequest

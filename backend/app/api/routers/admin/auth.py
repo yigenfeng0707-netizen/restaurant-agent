@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, HTTPException, status
 
 from app.api.deps import CurrentPrincipal
 from app.core.logging import get_logger
@@ -17,7 +17,6 @@ from app.core.security import (
     verify_totp,
 )
 from app.service.audit_svc import write_audit
-from app.service.tenant_svc import find_admin_by_phone
 
 logger = get_logger("app.api.admin.auth")
 router = APIRouter(prefix="/admin/auth", tags=["admin-auth"])
@@ -33,7 +32,6 @@ async def login(body: dict) -> dict:
     totp_code = body.get("totp")
     redis = get_redis()
 
-    lock_key = f"ra:login:lock:{phone_mac}"
     fails = int(await redis.get(f"ra:login:fails:{phone_mac}") or 0)
     if fails >= LOGIN_FAIL_LIMIT:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "连续登录失败过多，已锁定 15 分钟")
@@ -98,7 +96,7 @@ async def refresh(body: dict) -> dict:
     try:
         # 评审 P1：仅接受 type=refresh（access token 不可在 refresh 端点无限续期）
         claims = decode_token(token, expected_type="refresh")
-    except Exception:  # noqa: BLE001
+    except Exception:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "refresh token 无效") from None
     access = create_access_token(claims["sub"], claims={k: v for k, v in claims.items() if k in ("tenant_id", "role", "scope")})
     return {"access_token": access, "expires_in": 7200}
@@ -127,7 +125,7 @@ async def bind_2fa(body: dict) -> dict:
 
     try:
         claims = decode_token(challenge, expected_type="access")
-    except Exception:  # noqa: BLE001
+    except Exception:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "challenge 无效或已过期") from None
     if claims.get("scope") != "2fa" or not str(claims.get("sub", "")).startswith("2fa:"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "challenge 用途不符")

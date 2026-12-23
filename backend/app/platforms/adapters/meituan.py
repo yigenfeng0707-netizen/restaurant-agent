@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -59,13 +59,10 @@ def _to_cent(amount) -> int:
 
 def _shanghai_to_utc(value: str | datetime) -> datetime:
     """平台北京时间字符串/时间 -> UTC。"""
-    if isinstance(value, datetime):
-        dt = value
-    else:
-        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=SHANGHAI)
-    return dt.astimezone(timezone.utc)
+    return dt.astimezone(UTC)
 
 
 _ORDER_STATUS_MAP = {
@@ -83,7 +80,7 @@ _ORDER_STATUS_MAP = {
 
 def _seed_orders() -> list[dict]:
     """种子订单数据（dev/mock 联调用，20 家种子门店的子集样本）。"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     base = now - timedelta(minutes=12)
     return [
         {
@@ -126,7 +123,7 @@ def _seed_orders() -> list[dict]:
 
 def _seed_reviews() -> list[dict]:
     """种子评价数据（含一条差评用于实时推送演练）。"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return [
         {
             "review_id": "r_seed_001",
@@ -218,7 +215,7 @@ class MeituanAdapter:
     ) -> dict:
         """订单列表增量拉取，返回 {order_ids, has_more}。"""
         if self.mock:
-            since_utc = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
+            since_utc = since if since.tzinfo else since.replace(tzinfo=UTC)
             orders = [o for o in _seed_orders() if _shanghai_to_utc(o["created"]) >= since_utc]
             start = (page - 1) * size
             window = orders[start : start + size]
@@ -234,7 +231,7 @@ class MeituanAdapter:
     async def fetch_order_detail(self, ctx: TenantContext, order_id: str) -> UnifiedOrder:
         """订单详情 -> UnifiedOrder。金额字段一律 *100 转分。"""
         raw = self._seed_order(order_id) if self.mock else await self._request_order_detail(ctx, order_id)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         items = [
             OrderItem(
                 name=it["name"],
@@ -307,7 +304,7 @@ class MeituanAdapter:
     async def fetch_reviews(self, ctx: TenantContext, since: datetime) -> list[UnifiedMessage]:
         """评价列表拉取 -> event_type=REVIEW 的 UnifiedMessage 列表。"""
         if self.mock:
-            since_utc = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
+            since_utc = since if since.tzinfo else since.replace(tzinfo=UTC)
             # mock 模式不按门店过滤：种子数据供所有 dev 门店联调，真实模式由平台侧过滤
             reviews = [r for r in _seed_reviews() if _shanghai_to_utc(r["created"]) >= since_utc]
         else:
@@ -318,7 +315,7 @@ class MeituanAdapter:
                 reviews = resp.json().get("data", [])
 
         messages: list[UnifiedMessage] = []
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         for rv in reviews:
             messages.append(
                 UnifiedMessage(
@@ -406,9 +403,9 @@ class MeituanAdapter:
 
         cred.access_token = data["app_token"]
         cred.refresh_token = data.get("refresh_token") or cred.refresh_token
-        cred.expires_at = datetime.fromtimestamp(int(data["expires_at"]), tz=timezone.utc)
+        cred.expires_at = datetime.fromtimestamp(int(data["expires_at"]), tz=UTC)
         cred.refresh_expires_at = (
-            datetime.fromtimestamp(int(data["refresh_expires_at"]), tz=timezone.utc)
+            datetime.fromtimestamp(int(data["refresh_expires_at"]), tz=UTC)
             if data.get("refresh_expires_at")
             else None
         )
@@ -423,7 +420,7 @@ class MeituanAdapter:
             return TokenState.PENDING
         if cred.expires_at is None:
             return TokenState.ACTIVE
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if cred.expires_at <= now:
             return TokenState.INVALID
         if cred.expires_at - now <= timedelta(days=7):
@@ -436,10 +433,10 @@ class MeituanAdapter:
         """轻量探针：拉取近 1 分钟订单数。"""
         try:
             result = await self.fetch_order_list(
-                ctx, datetime.now(timezone.utc) - timedelta(minutes=1), page=1, size=1
+                ctx, datetime.now(UTC) - timedelta(minutes=1), page=1, size=1
             )
             return isinstance(result, dict) and "order_ids" in result
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("美团健康探针失败", tenant_id=ctx.tenant_id, error=str(exc))
             return False
 
@@ -453,7 +450,7 @@ class MeituanAdapter:
             payload = json.loads(body.decode("utf-8"))
         except ValueError as exc:
             raise ValueError("美团回调报文非合法 JSON") from exc
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         orders: list[UnifiedOrder] = []
         messages: list[UnifiedMessage] = []
         data = payload.get("data")

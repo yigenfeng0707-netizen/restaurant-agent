@@ -66,7 +66,7 @@ async def _record_channel_health(channel: str, success: bool) -> None:
         await health.record_call(channel, success)
         if not success and await health.should_degrade(channel):
             await health.mark_degraded(channel)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.debug("渠道健康记录失败", channel=channel, error=str(e))
 
 

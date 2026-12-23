@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from app.config import get_settings
 from app.core.logging import get_logger
 from app.core.redis import get_redis
-from app.config import get_settings
 
 logger = get_logger("app.service.notify")
 settings = get_settings()

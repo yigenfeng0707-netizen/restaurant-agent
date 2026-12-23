@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from datetime import timezone
+from datetime import UTC
 
 from sqlalchemy import func, select
 
@@ -122,7 +122,7 @@ async def _load_standard_answers(tenant_id: int, store_id: int) -> dict[str, str
     return answers
 
 
-async def assemble(ctx) -> None:  # noqa: ANN001 - DialogContext（避免循环导入）
+async def assemble(ctx) -> None:
     """填充技能/护栏所需数据；任何失败仅记日志，不阻断编排主流程。"""
     tenant_id, store_id = ctx.tenant_id, ctx.store_id
     if not tenant_id or not store_id:
@@ -131,7 +131,7 @@ async def assemble(ctx) -> None:  # noqa: ANN001 - DialogContext（避免循环�
         store_name = await _load_store_name(tenant_id, store_id)
         if store_name:
             ctx.store_name = store_name
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("store_name 装配失败", tenant_id=tenant_id, store_id=store_id, error=str(e))
 
     try:
@@ -144,7 +144,7 @@ async def assemble(ctx) -> None:  # noqa: ANN001 - DialogContext（避免循环�
         if order is not None:
             placed_at = order.placed_at
             if placed_at is not None and placed_at.tzinfo is None:
-                placed_at = placed_at.replace(tzinfo=timezone.utc)
+                placed_at = placed_at.replace(tzinfo=UTC)
             ctx.order_info = {
                 "order_id": order.platform_order_id or order.id,
                 "status": order.status,
@@ -154,14 +154,14 @@ async def assemble(ctx) -> None:  # noqa: ANN001 - DialogContext（避免循环�
                 "queue_count": await _load_queue_count(tenant_id, store_id),
             }
             ctx.order_snapshot = await _load_order_snapshot(tenant_id, order.id) or "无"
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("order_info 装配失败", tenant_id=tenant_id, store_id=store_id, error=str(e))
 
     try:
         answers = await _load_standard_answers(tenant_id, store_id)
         if answers:
             ctx.standard_answers = {**answers, **(ctx.standard_answers or {})}
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("standard_answers 装配失败", tenant_id=tenant_id, store_id=store_id, error=str(e))
 
 

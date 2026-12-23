@@ -112,7 +112,7 @@ class Settings(BaseSettings):
         return self.env == "prod"
 
     @model_validator(mode="after")
-    def _prod_guards(self) -> "Settings":
+    def _prod_guards(self) -> Settings:
         """生产环境启动强校验（评审 A3）：默认密钥/Mock/验签密钥为空直接拒绝启动。"""
         if self.env != "prod":
             return self

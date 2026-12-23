@@ -31,7 +31,7 @@ async def load_state(session_key: str) -> list[dict[str, Any]]:
     try:
         redis = get_redis()
         raw = await redis.lrange(session_key, 0, STATE_MAX_TURNS - 1)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("读取会话状态失败，降级为空历史", key=session_key, error=str(e))
         return []
     if len(raw) > STATE_MAX_TURNS:
@@ -61,7 +61,7 @@ async def append_turn(session_key: str, role: str, content: str) -> None:
         pipe.ltrim(session_key, -STATE_MAX_TURNS, -1)
         pipe.expire(session_key, STATE_TTL_SEC)
         await pipe.execute()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("写入会话状态失败（不影响主流程）", key=session_key, error=str(e))
 
 

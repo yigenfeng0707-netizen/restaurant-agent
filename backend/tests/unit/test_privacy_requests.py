@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.core.security import hash_password
 from app.models.privacy import PrivacyRequest
 from app.models.tenant import Customer, User

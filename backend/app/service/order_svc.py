@@ -20,7 +20,7 @@ from app.models.tenant import Customer
 from app.models.trade import Order, OrderItem
 from app.platforms.adapters.base import TenantContext as AdapterTenantContext
 from app.platforms.creds import CredentialVault, platform_of
-from app.platforms.models import Channel, DELIVERY_TYPE_TO_DB, UnifiedOrder, order_status_to_db
+from app.platforms.models import DELIVERY_TYPE_TO_DB, Channel, UnifiedOrder, order_status_to_db
 
 logger = get_logger("app.service.order_svc")
 
@@ -149,7 +149,7 @@ async def meituan_order_hook(tenant_id: int, store_id: int, since: datetime) -> 
             unified = await adapter.fetch_order_detail(ctx, str(oid))
             await upsert_order(unified)
             count += 1
-        except Exception as e:  # noqa: BLE001 - 单单失败不阻断本轮
+        except Exception as e:
             logger.warning("订单落库失败", tenant_id=tenant_id, store_id=store_id, order_id=oid, error=str(e))
     return count
 

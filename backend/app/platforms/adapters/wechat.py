@@ -14,7 +14,7 @@ import hashlib
 import hmac
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -150,9 +150,9 @@ class WechatOfficialAdapter:
         create_time = root.findtext("CreateTime")
         msg_id = root.findtext("MsgId") or f"{from_user}:{create_time or int(time.time())}"
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if create_time and create_time.isdigit():
-            occurred_at = datetime.fromtimestamp(int(create_time), tz=timezone.utc)
+            occurred_at = datetime.fromtimestamp(int(create_time), tz=UTC)
         else:
             occurred_at = now
 
@@ -350,7 +350,7 @@ class WechatOfficialAdapter:
             from datetime import timedelta
 
             cred.access_token = token
-            cred.expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+            cred.expires_at = datetime.now(UTC) + timedelta(seconds=expires_in)
             await self._vault.put(ctx.tenant_id, ctx.store_id, self.channel, cred)
         logger.info("微信 access_token 已刷新", tenant_id=ctx.tenant_id)
         return token
@@ -369,9 +369,8 @@ class WechatOfficialAdapter:
         # DB 层兜底
         if self._vault is not None:
             cred = await self._vault.get(ctx.tenant_id, ctx.store_id, self.channel)
-            if cred and cred.access_token and cred.expires_at:
-                if cred.expires_at > datetime.now(timezone.utc):
-                    return cred.access_token
+            if cred and cred.access_token and cred.expires_at and cred.expires_at > datetime.now(UTC):
+                return cred.access_token
 
         acquired = await redis.set(lock_key, "1", nx=True, ex=10)
         if acquired:
@@ -405,6 +404,6 @@ class WechatOfficialAdapter:
                     f"{WECHAT_API}/cgi-bin/getcallbackip", params={"access_token": token}
                 )
                 return resp.status_code == 200 and resp.json().get("errcode", 0) == 0
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("微信健康探针失败", tenant_id=ctx.tenant_id, error=str(exc))
             return False

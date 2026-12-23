@@ -108,7 +108,7 @@ async def _persist_reply(
             )
             session.add(reply)
             await session.commit()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("AgentReply 落库失败（不影响主流程）", trace_id=msg.get("trace_id", ""), error=str(e))
 
 
@@ -184,7 +184,7 @@ async def handle(msg: dict[str, Any], retriever: Retriever | None = None) -> dic
         try:
             kb_hits = await retriever(ctx, text)
             ctx.kb_hits = kb_hits
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.warning("RAG 检索回调失败，kb_hits 为空", trace_id=trace_id, error=str(e))
 
     # 评审 A9：R6 的知识库覆盖判定用原始相关性分数（余弦相似度 0..1），
@@ -195,7 +195,7 @@ async def handle(msg: dict[str, Any], retriever: Retriever | None = None) -> dic
         hits = await hybrid_search(tenant_id, store_id, text)
         if hits:
             ctx.rag_top_score = float(hits[0].raw_score or 0.0)
-    except Exception as e:  # noqa: BLE001 - 检索不可用时保持 0（R6 按"未覆盖"兜底）
+    except Exception as e:
         logger.warning("rag_top_score 计算失败，保持 0", trace_id=trace_id, error=str(e))
 
     # 评审债务：技能/护栏数据装配（store_name/order_info/order_snapshot/standard_answers），

@@ -454,10 +454,10 @@ async def import_store_template(
                 chunks=chunks,
                 tenant_id=tenant_id,
             )
-        except Exception as exc:  # noqa: BLE001 - 切片入库失败不阻断导入回执
+        except Exception as exc:
             logger.error("切片入库失败（不影响导入回执）", tenant_id=tenant_id, error=str(exc))
             result["embed_error"] = str(exc)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("知识库发布失败（不影响已落库的结构化数据与批次）", tenant_id=tenant_id, error=str(exc))
         result["publish_error"] = str(exc)
 

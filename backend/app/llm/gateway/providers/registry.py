@@ -141,8 +141,8 @@ def get_embed_provider() -> LLMProvider:
 
 
 __all__ = [
-    "MockProvider",
     "PROVIDER_PROFILES",
+    "MockProvider",
     "ProviderError",
     "ProviderErrorCode",
     "get_embed_provider",

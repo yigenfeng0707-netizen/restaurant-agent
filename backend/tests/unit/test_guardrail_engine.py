@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import pytest
-
 from app.agent.guardrail import GuardrailEngine, default_rules
 from app.agent.state import DialogContext
 
 
 def _ctx(**kw) -> DialogContext:  # type: ignore[no-untyped-def]
-    defaults = dict(tenant_id=1, store_id=1, store_open=True, is_night=False, staff_on_duty=True)
+    defaults = {"tenant_id": 1, "store_id": 1, "store_open": True, "is_night": False, "staff_on_duty": True}
     defaults.update(kw)
     return DialogContext(**defaults)
 

@@ -32,7 +32,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 挂载配额/计量到 LLM 网关（成本单一控制点）
     try:
         await init_gateway_metering()
-    except Exception as exc:  # noqa: BLE001 - 启动期降级不阻断
+    except Exception as exc:
         logger.warning("网关计量注入失败（仅记录不阻断）", error=str(exc))
     logger.info("应用启动", env=settings.env)
     yield

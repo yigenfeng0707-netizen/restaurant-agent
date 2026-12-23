@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.deps import CurrentPrincipal, Principal, require_perm
+from app.api.deps import Principal, require_perm
 
 router = APIRouter(prefix="/admin/kb", tags=["admin"])
 
@@ -80,11 +80,11 @@ async def import_template(body: dict, principal: Annotated[Principal, Depends(re
 
 @router.post("/docs/{doc_id}/rollback", summary="回滚到指定版本")
 async def rollback(doc_id: int, body: dict, principal: Annotated[Principal, Depends(require_perm("kb:write"))]) -> dict:
-    from app.rag.version import rollback_version
     from sqlalchemy import select
 
     from app.db.session import AsyncSessionFactory
     from app.models.kb import KbDocument
+    from app.rag.version import rollback_version
 
     tenant_id = principal.tenant_id or 1
     to_version = int(body.get("to_version_no", 0)) or int(body.get("to_version", 0))

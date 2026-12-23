@@ -66,7 +66,7 @@ class FieldCipher:
         nonce, ct = raw[:_NONCE_LEN], raw[_NONCE_LEN:]
         try:
             return self._aesgcm.decrypt(nonce, ct, aad.encode("utf-8") if aad else None).decode("utf-8")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise CryptoError("解密失败（密钥不匹配或数据损坏）") from exc
 
     @staticmethod
@@ -126,5 +126,5 @@ def phone_mac(tenant_id: int, phone: str, salt: str) -> str:
     import hmac as hmac_mod
 
     key = (salt or "").encode("utf-8")
-    msg = f"{tenant_id}:{(phone or '').strip()}".encode("utf-8")
+    msg = f"{tenant_id}:{(phone or '').strip()}".encode()
     return hmac_mod.new(key, msg, hashlib.sha256).hexdigest()

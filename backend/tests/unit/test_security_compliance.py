@@ -8,10 +8,6 @@
 
 from __future__ import annotations
 
-import logging
-
-import pytest
-
 from app.core.classification import DataLevel, mask_payload, model_data_levels
 
 
@@ -52,7 +48,6 @@ def test_l4_fields_are_encrypted_columns():
 
 def test_logs_never_contain_pii(caplog):
     """日志过滤器必须拦截手机号明文（spec 05 §4.3）。"""
-    import structlog
 
     from app.core.logging import mask_value
 
@@ -90,10 +85,9 @@ def test_mask_payload_masks_sensitive_keys():
 async def test_masking_middleware_masks_response(db_session, tenants, client):
     """API JSON 响应默认脱敏（spec 05 §3.3）。"""
     # admin /me 等接口不含手机号明文即可；直接用独立 app 实例验证中间件行为
+    from app.core.classification import MaskingResponseMiddleware
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
-
-    from app.core.classification import MaskingResponseMiddleware
 
     probe = FastAPI()
     probe.add_middleware(MaskingResponseMiddleware)

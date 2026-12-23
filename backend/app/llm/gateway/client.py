@@ -224,7 +224,7 @@ class LLMGateway:
                     scene=scene, model=model, code=str(e.code), error=str(e),
                 )
                 self._circuit_open[model] = time.monotonic()  # 评审 P1：带冷却时间戳
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 last_err = e
                 logger.warning("provider 异常，推进降级链", scene=scene, model=model, error=str(e))
                 self._circuit_open[model] = time.monotonic()  # 评审 P1：带冷却时间戳
@@ -275,7 +275,7 @@ class LLMGateway:
                 prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
                 cache_hit=cache_hit, cost_yuan=cost, latency_ms=latency_ms, status=status,
             )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.error("计量落库失败（不影响主流程）", scene=scene, error=str(e))
 
 

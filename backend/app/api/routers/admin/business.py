@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-
 from datetime import date
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.deps import CurrentPrincipal, Principal, require_perm
+from app.api.deps import Principal, require_perm
 from app.service.audit_svc import write_audit
 from app.service.billing_svc import buy_addon, create_subscription, daily_cost_report
 from app.service.quota_svc import PLAN_QUOTA, QuotaService

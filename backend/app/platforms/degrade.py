@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
@@ -68,7 +68,7 @@ class ChannelHealth:
     async def get_degraded_since(self, channel: Channel | str) -> datetime | None:
         redis = self._redis_client()
         raw = await redis.get(self._key(DEGRADED_SINCE_KEY, channel))
-        return datetime.fromtimestamp(float(raw), tz=timezone.utc) if raw else None
+        return datetime.fromtimestamp(float(raw), tz=UTC) if raw else None
 
     async def set_manual_hold(self, channel: Channel | str, hold: bool = True) -> None:
         """人工保持降级（防抖动），manual_hold 期间不自动恢复。"""
@@ -158,7 +158,7 @@ class ChannelHealth:
         logger.warning(
             "渠道进入降级（仅记录模式）",
             channel=_channel_value(channel),
-            degraded_since=datetime.now(timezone.utc).isoformat(),
+            degraded_since=datetime.now(UTC).isoformat(),
         )
 
     async def record_recovery(self, channel: Channel | str) -> bool:
@@ -248,7 +248,7 @@ async def replay_pending_actions(
     )
     actions = (await own_session.execute(stmt)).scalars().all()
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     summary = {"replayed": 0, "expired": 0, "failed": 0, "skipped": 0}
     for action in actions:
         if action.created_at and now - action.created_at > max_age:
@@ -258,7 +258,7 @@ async def replay_pending_actions(
             continue
         try:
             ok = await send_fn(action)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("回放执行异常", action_id=action.id, error=str(exc))
             ok = False
 

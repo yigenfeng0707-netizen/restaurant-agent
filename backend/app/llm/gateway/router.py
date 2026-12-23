@@ -100,7 +100,7 @@ class Router:
                     for r in rows
                 }
                 logger.info("路由表已从数据库加载", count=len(self._routes))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.warning("路由表 DB 加载失败，沿用当前路由", error=str(e))
 
     def get_route(self, scene: SceneKey) -> Route:

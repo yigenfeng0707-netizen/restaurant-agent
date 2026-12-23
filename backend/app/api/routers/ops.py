@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
-
 from typing import Annotated
 
+from fastapi import APIRouter, Depends
+
 from app.api.deps import Principal, require_perm
-from app.core.redis import get_redis
 from app.config import get_settings
+from app.core.redis import get_redis
 
 router = APIRouter(prefix="/ops", tags=["ops"])
 settings = get_settings()
@@ -26,7 +26,7 @@ async def readiness() -> dict:
         redis = get_redis()
         await redis.ping()
         checks["redis"] = "ok"
-    except Exception:  # noqa: BLE001
+    except Exception:
         checks["redis"] = "down"
     from sqlalchemy import text
 
@@ -36,7 +36,7 @@ async def readiness() -> dict:
         async with AsyncSessionFactory() as session:
             await session.execute(text("SELECT 1"))
         checks["db"] = "ok"
-    except Exception:  # noqa: BLE001
+    except Exception:
         checks["db"] = "down"
     status = "ok" if all(v == "ok" for v in checks.values()) else "degraded"
     return {"status": status, "checks": checks}

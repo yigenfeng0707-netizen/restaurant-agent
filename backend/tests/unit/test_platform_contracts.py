@@ -7,20 +7,18 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.core.security import hmac_sha256_base64, sha256_hex, verify_wechat_signature
 from app.platforms.adapters.base import TenantContext, customer_hash
 from app.platforms.adapters.cashier import PosImportAdapter
 from app.platforms.adapters.douyin import DouyinAdapter
 from app.platforms.adapters.meituan import MeituanAdapter
 from app.platforms.adapters.wechat import WechatOfficialAdapter
-from app.platforms.models import Channel, Customer, MessageContent
+from app.platforms.models import Channel
 
 
 def _ctx(channel: Channel, app_secret: str = "") -> TenantContext:
@@ -71,7 +69,7 @@ class TestWechatContract:
         assert msg.customer.platform_customer_id == "oOpenid123"
         assert msg.customer.customer_hash == customer_hash(7, Channel.WECHAT_OFFICIAL, "oOpenid123")
         assert len(msg.customer.customer_hash) == 64
-        assert msg.occurred_at == datetime.fromtimestamp(1700000000, tz=timezone.utc)
+        assert msg.occurred_at == datetime.fromtimestamp(1700000000, tz=UTC)
 
     def test_parse_message_subscribe_event(self):
         adapter = WechatOfficialAdapter()
@@ -169,16 +167,16 @@ class TestMeituanContract:
     async def test_mock_fetch_reviews_filters_by_since(self):
         adapter = MeituanAdapter(mock=True)
         ctx = _ctx(Channel.MEITUAN, self.SECRET)
-        recent = await adapter.fetch_reviews(ctx, datetime.now(timezone.utc) - timedelta(minutes=30))
+        recent = await adapter.fetch_reviews(ctx, datetime.now(UTC) - timedelta(minutes=30))
         assert len(recent) >= 1
-        old = await adapter.fetch_reviews(ctx, datetime.now(timezone.utc) + timedelta(minutes=1))
+        old = await adapter.fetch_reviews(ctx, datetime.now(UTC) + timedelta(minutes=1))
         assert old == []
 
     def test_sign_request_uppercase_sha256(self):
         adapter = MeituanAdapter(mock=True)
         sign = adapter.sign_request("app", "sec", 1700000000, {"b": "2", "a": "1"}, "")
         import hashlib
-        expected = hashlib.sha256("a=1&b=2sec".encode()).hexdigest().upper()
+        expected = hashlib.sha256(b"a=1&b=2sec").hexdigest().upper()
         assert sign == expected
 
 
@@ -280,7 +278,7 @@ class TestPosImportContract:
         from zoneinfo import ZoneInfo
 
         sh = ZoneInfo("Asia/Shanghai")
-        now_sh = datetime.now(timezone.utc).astimezone(sh)
+        now_sh = datetime.now(UTC).astimezone(sh)
         old = (now_sh - timedelta(days=8)).strftime("%Y-%m-%d %H:%M:%S")
         future = (now_sh + timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M:%S")
         rows = f"P1,{old},S1,10,酸菜鱼,1\nP2,{future},S1,10,酸菜鱼,1\n"

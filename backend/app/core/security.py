@@ -65,7 +65,7 @@ def verify_password(password: str, stored: str) -> bool:
             "sha256", password.encode("utf-8"), base64.b64decode(salt_b64), int(iteration)
         )
         return hmac.compare_digest(digest, base64.b64decode(hash_b64))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 

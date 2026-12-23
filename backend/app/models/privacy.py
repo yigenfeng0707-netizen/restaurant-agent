@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.classification import DataLevel
 from app.db.base import Base
-from app.db.mixins import TimestampMixin, TenantScopedMixin
+from app.db.mixins import TenantScopedMixin, TimestampMixin
 
 
 class PrivacyRequest(Base, TimestampMixin, TenantScopedMixin):

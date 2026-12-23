@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-
 from datetime import date
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.deps import CurrentPrincipal, Principal, require_perm
+from app.api.deps import Principal, require_perm
 from app.config import get_settings
 from app.core.security import create_access_token
 

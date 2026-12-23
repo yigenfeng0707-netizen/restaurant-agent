@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
-import pytest
+from datetime import UTC
 
+import pytest
 
 # ---- S01 服务健康 ----
 
@@ -110,8 +111,6 @@ async def test_s06_script_bank(db_session, tenants):  # type: ignore[no-untyped-
 async def test_s07_briefing(db_session, tenants):  # type: ignore[no-untyped-def]
     from datetime import date, timedelta
 
-    from sqlalchemy import select
-
     from app.models.report import DailyMetric
     from app.tasks.jobs.brief import run_briefing
 
@@ -130,10 +129,9 @@ async def test_s08_brief_structure(db_session, tenants):  # type: ignore[no-unty
     """S08：简报含【结论】【异常】段结构（推送格式完整性的离线等价验证）。"""
     from datetime import date, timedelta
 
-    from sqlalchemy import select
-
     from app.models.report import Briefing, DailyMetric
     from app.tasks.jobs.brief import run_briefing
+    from sqlalchemy import select
 
     yesterday = date.today() - timedelta(days=1)
     db_session.add(DailyMetric(
@@ -205,10 +203,9 @@ async def test_s11_reconcile(db_session, tenants):  # type: ignore[no-untyped-de
 
 @pytest.mark.smoke
 async def test_s12_quota_metering(db_session, tenants):  # type: ignore[no-untyped-def]
-    from sqlalchemy import select
-
     from app.models.quota import QuotaUsage
     from app.service.quota_svc import QuotaService
+    from sqlalchemy import select
 
     svc = QuotaService()
     await svc.record(
@@ -238,10 +235,9 @@ async def test_s13_rate_limit(redis_mock):  # type: ignore[no-untyped-def]
 
 @pytest.mark.smoke
 async def test_s14_tenant_isolation(db_session, tenants):  # type: ignore[no-untyped-def]
-    from sqlalchemy import select
-
     from app.core.tenant import TenantContext, set_tenant_context
     from app.models.kb import MenuItem
+    from sqlalchemy import select
 
     db_session.add(MenuItem(tenant_id=tenants["t2"].id, store_id=tenants["s2"].id, name="B-独家", price=10))
     await db_session.commit()
@@ -255,9 +251,8 @@ async def test_s14_tenant_isolation(db_session, tenants):  # type: ignore[no-unt
 
 @pytest.mark.smoke
 async def test_s15_auth_required(client):  # type: ignore[no-untyped-def]
-    from httpx import ASGITransport, AsyncClient
-
     from app.main import app
+    from httpx import ASGITransport, AsyncClient
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
@@ -287,14 +282,13 @@ def test_s16_jobs_registered():  # type: ignore[no-untyped-def]
 
 @pytest.mark.smoke
 async def test_s17_job_runs_recorded(db_session):  # type: ignore[no-untyped-def]
-    from datetime import datetime, timezone
-
-    from sqlalchemy import select
+    from datetime import datetime
 
     from app.models.audit import ScheduledJobRun
+    from sqlalchemy import select
 
     db_session.add(ScheduledJobRun(
-        job_name="daily_briefing", started_at=datetime.now(timezone.utc), status="success", rows_affected=3,
+        job_name="daily_briefing", started_at=datetime.now(UTC), status="success", rows_affected=3,
     ))
     await db_session.commit()
     rows = (await db_session.execute(select(ScheduledJobRun))).scalars().all()

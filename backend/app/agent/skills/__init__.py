@@ -85,7 +85,7 @@ def _import_skill_modules() -> None:
             reservation,
             urge,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.error("技能模块加载失败", error=str(e))
 
 

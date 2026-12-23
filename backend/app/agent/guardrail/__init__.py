@@ -232,7 +232,7 @@ class GuardrailEngine:
                         for r in rows
                     ]
                     logger.info("护栏规则已从数据库加载", count=len(self.rules))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.warning("护栏规则从数据库加载失败，沿用默认规则", error=str(e))
 
     # ---- 匹配 ----
@@ -385,7 +385,7 @@ class GuardrailEngine:
                 )
                 session.add(audit)
                 await session.commit()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.warning("护栏审计写入失败（不影响主流程）", rule=rule_code, error=str(e))
 
     # ---- 对外接口 ----

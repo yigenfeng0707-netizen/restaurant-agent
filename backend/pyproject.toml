@@ -72,10 +72,12 @@ select = ["E", "W", "F", "I", "UP", "B", "C4", "SIM", "TID", "RUF"]
 ignore = [
     "E501",   # 与 line-length 冲突的行检查交给 formatter
     "B008",   # FastAPI Depends() 默认参数是既定模式
+    "RUF001", "RUF002", "RUF003",  # 中文注释/文档串的全角标点是有意为之
 ]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["E501", "S101"]
+"app/models/**" = ["RUF012"]  # __data_level__/__data_level_default__ 类属性为既定 ORM 标注模式
 
 # ---- mypy ----
 [tool.mypy]

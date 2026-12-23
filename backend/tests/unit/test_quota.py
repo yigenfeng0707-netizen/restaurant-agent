@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from app.service.quota_svc import PLAN_QUOTA, QuotaService
 
 
@@ -16,7 +15,7 @@ async def test_q_level_boundaries(monkeypatch):  # type: ignore[no-untyped-def]
         return (used, 100_000)
 
     svc.get_usage = fake_usage  # type: ignore[method-assign]
-    for used, expected in [
+    for used, expected in [  # noqa: B007 - used 在闭包 fake_usage 中引用
         (50_000, "ok"),
         (80_000, "warn"),
         (90_000, "degraded"),
@@ -47,9 +46,8 @@ def test_q_plan_quota_values():
 @pytest.mark.asyncio
 async def test_q5_no_cross_tenant(db_session, tenants):
     """Q5：不同租户/门店的配额行互不串号。"""
-    from sqlalchemy import select
-
     from app.models.quota import QuotaUsage
+    from sqlalchemy import select
 
     svc = QuotaService()
     t1, t2, s1, s2 = tenants["t1"], tenants["t2"], tenants["s1"], tenants["s2"]
@@ -66,9 +64,8 @@ async def test_q5_no_cross_tenant(db_session, tenants):
 @pytest.mark.asyncio
 async def test_q6_cache_hit_recorded(db_session, tenants):
     """Q6：缓存命中计入 cache_hits。"""
-    from sqlalchemy import select
-
     from app.models.quota import QuotaUsage
+    from sqlalchemy import select
 
     svc = QuotaService()
     t1, s1 = tenants["t1"], tenants["s1"]

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
@@ -53,9 +52,9 @@ async def callback(
     except json.JSONDecodeError:
         return JSONResponse({"code": 1, "message": "bad payload"}, status_code=400)
 
+    from app.core.redis import get_redis
     from app.service.session_svc import check_idempotent
     from app.tasks.queue import enqueue_session_message
-    from app.core.redis import get_redis
 
     data = payload.get("data", {})
     msg_id = data.get("review_id") or data.get("order_id") or payload.get("event_id") or ""
@@ -76,7 +75,7 @@ async def callback(
         "customer": {"customer_hash": ""},
         "content": {"text": data.get("comment"), "structured": data},
         "platform_msg_id": str(msg_id),
-        "received_at": datetime.now(timezone.utc).isoformat(),
+        "received_at": datetime.now(UTC).isoformat(),
         "attempt": 1,
         "priority": "core",
     })

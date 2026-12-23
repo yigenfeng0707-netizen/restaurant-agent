@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -106,7 +106,7 @@ class CredentialVault:
                 PlatformAccount.platform == platform,
             )
             account = (await session.execute(stmt)).scalar_one_or_none()
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             if account is None:
                 account = PlatformAccount(
                     tenant_id=tenant_id,

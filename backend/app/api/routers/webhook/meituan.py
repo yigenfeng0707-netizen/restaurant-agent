@@ -5,7 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
@@ -52,9 +52,9 @@ async def callback(
         return JSONResponse({"code": 1, "message": "bad sign"}, status_code=401)
 
     # 幂等 + 入队（与微信同构；订单/评价类事件写统一库由适配器解析）
+    from app.core.redis import get_redis
     from app.service.session_svc import check_idempotent
     from app.tasks.queue import enqueue_session_message
-    from app.core.redis import get_redis
 
     msg_id = payload.get("msg_id") or payload.get("order_id") or payload.get("review_id") or ""
     if not msg_id:
@@ -75,7 +75,7 @@ async def callback(
         "customer": {"customer_hash": ""},
         "content": {"text": None, "structured": payload.get("data", {})},
         "platform_msg_id": str(msg_id),
-        "received_at": datetime.now(timezone.utc).isoformat(),
+        "received_at": datetime.now(UTC).isoformat(),
         "attempt": 1,
         "priority": "core",
     })

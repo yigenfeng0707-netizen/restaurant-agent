@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse
@@ -80,8 +80,8 @@ def _ack_event(parsed: dict, event_name: str) -> str:
 
 
 async def _handle_text(parsed: dict) -> str:
-    from app.tasks.queue import enqueue_session_message
     from app.core.redis import get_redis
+    from app.tasks.queue import enqueue_session_message
 
     tenant_id, store_id = _route_store(parsed.get("ToUserName", ""))
     platform_msg_id = parsed.get("MsgId", "")
@@ -117,7 +117,7 @@ async def _handle_text(parsed: dict) -> str:
             "customer": {"customer_hash": ch, "openid": openid},  # openid 仅内存/队列流转，不落库
             "content": {"text": content},
             "platform_msg_id": platform_msg_id,
-            "received_at": datetime.now(timezone.utc).isoformat(),
+            "received_at": datetime.now(UTC).isoformat(),
             "attempt": 1,
             "priority": "core",
         })

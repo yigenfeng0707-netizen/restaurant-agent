@@ -46,7 +46,7 @@ async def run(ctx: DialogContext, tenant_ctx: TenantContext | None = None) -> Sk
         )
     except (AllProvidersDownError, QuotaExhaustedError):
         raise  # 评审 P1：Provider 级异常交由编排层话术库兜底，不可吞掉
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         # 纯模板兜底（零模型路径）
         text = "您的问题已为您转接门店负责人，请稍等。"
         if ctx.is_night and not ctx.staff_on_duty:

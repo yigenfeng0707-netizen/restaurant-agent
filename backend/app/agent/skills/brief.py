@@ -43,7 +43,7 @@ async def run(ctx: DialogContext, tenant_ctx: TenantContext | None = None) -> Sk
         )
     except (AllProvidersDownError, QuotaExhaustedError):
         raise  # 评审 P1：Provider 级异常交由编排层话术库兜底，不可吞掉
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return fallback_result(f"简报技能异常:{e}")
 
 
@@ -61,5 +61,5 @@ async def run_stock(ctx: DialogContext, tenant_ctx: TenantContext | None = None)
             )
         text = stock_alerts if isinstance(stock_alerts, str) else str(stock_alerts)
         return SkillResult(text=text[:500], meta={"source": "forecast"})
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return fallback_result(f"备货技能异常:{e}")

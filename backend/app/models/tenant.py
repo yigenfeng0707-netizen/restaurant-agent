@@ -15,7 +15,6 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     Numeric,
-    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -25,7 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.classification import DataLevel
 from app.db.base import Base
-from app.db.mixins import SoftDeleteMixin, TimestampMixin, TenantScopedMixin
+from app.db.mixins import SoftDeleteMixin, TenantScopedMixin, TimestampMixin
 
 
 class Tenant(Base, TimestampMixin):

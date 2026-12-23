@@ -1,6 +1,6 @@
 """ORM 模型汇总导入（Alembic metadata 需要）。"""
 
-from app.models.ai import (  # noqa: F401
+from app.models.ai import (
     ForecastAccuracy,
     GuardrailAudit,
     GuardrailRule,
@@ -10,7 +10,7 @@ from app.models.ai import (  # noqa: F401
     LlmUsageLog,
     PromptTemplate,
 )
-from app.models.audit import (  # noqa: F401
+from app.models.audit import (
     Alert,
     AuditLog,
     IdempotencyKey,
@@ -18,20 +18,28 @@ from app.models.audit import (  # noqa: F401
     ScheduledJobRun,
     SyncCursor,
 )
-from app.models.message import (  # noqa: F401
+from app.models.kb import (
+    KbChunk,
+    KbDocument,
+    KbImportBatch,
+    KbVersion,
+    MenuItem,
+    Script,
+)
+from app.models.message import (
     AgentReply,
     DialogLog,
     Intent,
     Message,
     Session,
 )
-from app.models.quota import (  # noqa: F401
+from app.models.privacy import PrivacyRequest
+from app.models.quota import (
     QuotaUsage,
     QuotaUsageDaily,
     RateLimitCounter,
 )
-from app.models.privacy import PrivacyRequest  # noqa: F401
-from app.models.report import (  # noqa: F401
+from app.models.report import (
     Briefing,
     DailyMetric,
     Invoice,
@@ -39,7 +47,7 @@ from app.models.report import (  # noqa: F401
     RestockSuggestion,
     Subscription,
 )
-from app.models.tenant import (  # noqa: F401
+from app.models.tenant import (
     Customer,
     EncryptionKey,
     PlatformAccount,
@@ -48,15 +56,7 @@ from app.models.tenant import (  # noqa: F401
     User,
     UserStoreLink,
 )
-from app.models.trade import Order, OrderItem, Review  # noqa: F401
-from app.models.kb import (  # noqa: F401
-    KbChunk,
-    KbDocument,
-    KbImportBatch,
-    KbVersion,
-    MenuItem,
-    Script,
-)
+from app.models.trade import Order, OrderItem, Review
 
 __all__ = [
     "AgentReply", "Alert", "AuditLog", "Briefing", "Customer", "DailyMetric",

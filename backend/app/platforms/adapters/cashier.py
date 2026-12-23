@@ -9,7 +9,7 @@ occurred_at 不早于 7 天前、不晚于当前 +5 分钟。
 from __future__ import annotations
 
 import csv
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
@@ -115,8 +115,8 @@ class PosImportAdapter:
         if raw_time:
             try:
                 naive = datetime.strptime(raw_time, "%Y-%m-%d %H:%M:%S")
-                occurred = naive.replace(tzinfo=SHANGHAI).astimezone(timezone.utc)
-                now = datetime.now(timezone.utc)
+                occurred = naive.replace(tzinfo=SHANGHAI).astimezone(UTC)
+                now = datetime.now(UTC)
                 if occurred < now - MAX_AGE:
                     errors.append("occurred_at 早于 7 天前，超出导入窗口")
                 elif occurred > now + CLOCK_SKEW:
@@ -141,7 +141,7 @@ class PosImportAdapter:
         - 表头缺失或行内任意必填项为空，整单跳过并记错。
         """
         result = PosImportResult(total=0)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         with open(path, newline="", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
@@ -167,7 +167,7 @@ class PosImportAdapter:
 
                 try:
                     order = self._row_to_order(row, tenant_id, shop_id, now)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     result.failed += 1
                     result.errors.append({"row_no": row_no, "reason": f"转换失败: {exc}"})
                     continue
@@ -196,7 +196,7 @@ class PosImportAdapter:
         occurred = (
             datetime.strptime(str(row["occurred_at"]).strip(), "%Y-%m-%d %H:%M:%S")
             .replace(tzinfo=SHANGHAI)
-            .astimezone(timezone.utc)
+            .astimezone(UTC)
         )
 
         items = [

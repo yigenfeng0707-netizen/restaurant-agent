@@ -17,6 +17,7 @@ from app.models.audit import SyncCursor
 from app.models.tenant import PlatformAccount
 from app.platforms.adapters.base import TenantContext
 from app.platforms.degrade import ChannelHealth, replay_pending_actions, rewind_cursor_for_recovery
+from app.platforms.models import Channel
 
 logger = get_logger("app.tasks.jobs.channel_health")
 
@@ -63,7 +64,7 @@ async def probe_channels() -> None:
     health = ChannelHealth()
     try:
         targets = await _authorized_platforms()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("探针目标查询失败", error=str(e))
         return
     for platform, tenant_id, store_id in targets:
@@ -73,7 +74,7 @@ async def probe_channels() -> None:
         ctx = TenantContext(tenant_id=tenant_id, store_id=store_id)
         try:
             ok = bool(await adapter.health_probe(ctx))  # type: ignore[attr-defined]
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.warning("渠道探针异常", platform=platform, error=str(e))
             ok = False
         await health.record_probe(platform, ok)
@@ -106,14 +107,12 @@ async def _on_recovered(platform: str) -> None:
             "渠道恢复，游标已回推至降级起点",
             platform=platform, since=since.isoformat(),
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("游标回推失败", platform=platform, error=str(e))
 
 
 async def replay_pending() -> None:
     """暂存动作回放（每 5 分钟）：渠道 normal 时按 FIFO 补发，超 72h 标记 expired。"""
-    from app.platforms.models import Channel
-
     health = ChannelHealth()
     for channel in (Channel.WECHAT_OFFICIAL, Channel.MEITUAN, Channel.DOUYIN):
         send_fn = _send_fn_for(channel)
@@ -125,7 +124,7 @@ async def replay_pending() -> None:
             summary = await replay_pending_actions(channel, send_fn)
             if summary.get("replayed") or summary.get("expired") or summary.get("failed"):
                 logger.info("渠道暂存动作回放", channel=channel.value, **summary)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.warning("暂存动作回放失败", channel=channel.value, error=str(e))
 
 

@@ -215,7 +215,7 @@ async def model_classify(text: str, tenant_id: int, store_id: int) -> IntentResu
     except (AllProvidersDownError, QuotaExhaustedError) as e:
         logger.warning("意图分类模型不可用，降级 consult 低置信", error=str(e))
         return IntentResult(intent=INTENTS.CONSULT.value, confidence=0.2, source="degrade")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("意图分类模型异常，降级 consult 低置信", error=str(e))
         return IntentResult(intent=INTENTS.CONSULT.value, confidence=0.2, source="degrade")
 
@@ -286,7 +286,7 @@ async def refresh_rules() -> None:
                 for r in rows
             ]
             logger.info("意图规则已从数据库加载", count=len(_db_rules))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("意图规则 DB 加载失败，沿用内置规则", error=str(e))
 
 

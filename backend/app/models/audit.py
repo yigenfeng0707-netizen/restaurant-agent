@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     BigInteger,
@@ -17,12 +17,12 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, INET
+from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.classification import DataLevel
 from app.db.base import Base
-from app.db.mixins import TimestampMixin, TenantScopedMixin
+from app.db.mixins import TenantScopedMixin, TimestampMixin
 
 
 class AuditLog(Base):
@@ -49,7 +49,7 @@ class AuditLog(Base):
     ip: Mapped[str | None] = mapped_column(INET, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False,
-        default=lambda: datetime.now(timezone.utc), server_default=func.now(),
+        default=lambda: datetime.now(UTC), server_default=func.now(),
     )
 
     __table_args__ = (

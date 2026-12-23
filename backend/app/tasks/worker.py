@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import signal
 
 from app.config import get_settings
@@ -154,7 +155,7 @@ async def _send_reply_to_customer(msg: dict, reply: str) -> None:
             logger.info("客服消息补发完成", msg_id=msg.get("msg_id"), channel=channel)
         else:
             logger.info("渠道暂无主动下发通道，仅记录", channel=channel, msg_id=msg.get("msg_id"))
-    except Exception as exc:  # noqa: BLE001 - 回发失败不阻断 ACK（死信重投由队列层负责）
+    except Exception as exc:
         logger.warning("顾客回发失败", msg_id=msg.get("msg_id"), channel=channel, error=str(exc))
         try:
             from app.platforms.degrade import ChannelHealth
@@ -164,7 +165,7 @@ async def _send_reply_to_customer(msg: dict, reply: str) -> None:
             await health.record_call(Channel.WECHAT_OFFICIAL, False)
             if await health.should_degrade(Channel.WECHAT_OFFICIAL):
                 await health.mark_degraded(Channel.WECHAT_OFFICIAL)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
 
@@ -186,14 +187,13 @@ async def _session_message_handler(msg: dict) -> None:
 
 
 async def _run() -> None:
-    from app.llm.gateway.client import gateway
     from app.service.quota_svc import init_gateway_metering
     from app.tasks.queue import consume_session_queue, set_handler
 
     # 评审 P1：worker 侧 LLM 调用同样要过配额与计量（web 在 lifespan 注入，worker 在此注入）
     try:
         await init_gateway_metering()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("worker 网关计量注入失败（LLM 调用将不计量）", error=str(exc))
 
     set_handler(_session_message_handler)
@@ -205,10 +205,8 @@ async def _run() -> None:
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
     consumer.cancel()
-    try:
+    with contextlib.suppress(asyncio.CancelledError):
         await consumer
-    except asyncio.CancelledError:
-        pass
     await _shutdown()
 
 

@@ -6,12 +6,11 @@ from typing import Annotated
 
 import jwt
 from fastapi import Depends, Header, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decode_token
 from app.core.tenant import TenantContext, set_tenant_context
 from app.db.session import get_db
-from app.models.tenant import User
-from sqlalchemy.ext.asyncio import AsyncSession
 
 PERMISSIONS = {
     "platform_founder": {"*"},

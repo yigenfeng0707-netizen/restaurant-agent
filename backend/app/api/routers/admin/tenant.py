@@ -6,9 +6,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.deps import CurrentPrincipal, Principal, require_perm
+from app.api.deps import Principal, require_perm
 from app.service.audit_svc import write_audit
-from app.service.tenant_svc import create_tenant, get_store, get_tenant, list_stores, register_store
+from app.service.tenant_svc import create_tenant, get_store, list_stores, register_store
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 

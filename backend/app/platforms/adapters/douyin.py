@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -47,19 +47,19 @@ def _utc(value: str | int | datetime) -> datetime:
     if isinstance(value, datetime):
         dt = value
     elif isinstance(value, int):
-        dt = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+        dt = datetime.fromtimestamp(value / 1000, tz=UTC)
     elif str(value).isdigit():
-        dt = datetime.fromtimestamp(int(str(value)) / 1000, tz=timezone.utc)
+        dt = datetime.fromtimestamp(int(str(value)) / 1000, tz=UTC)
     else:
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=SHANGHAI)
-    return dt.astimezone(timezone.utc)
+    return dt.astimezone(UTC)
 
 
 def _seed_reviews() -> list[dict]:
     """抖音团购种子评价（dev/mock 联调用）。"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return [
         {
             "review_id": "dy_seed_001",
@@ -121,7 +121,7 @@ class DouyinAdapter:
         self, ctx: TenantContext, since: datetime, max_pages: int = 20
     ) -> list[UnifiedMessage]:
         """团购评价分页拉取（millis 时间戳游标），映射 review_ext.rating/review_id/reply_state。"""
-        since_utc = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
+        since_utc = since if since.tzinfo else since.replace(tzinfo=UTC)
         cursor = int(since_utc.timestamp() * 1000)
         reviews: list[dict] = []
 
@@ -138,7 +138,7 @@ class DouyinAdapter:
                 cursor = next_cursor
 
         messages: list[UnifiedMessage] = []
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         for rv in reviews:
             messages.append(
                 UnifiedMessage(
@@ -238,7 +238,7 @@ class DouyinAdapter:
                     return int(rv["rating"])
             return 3
         reviews = await self.fetch_group_reviews(
-            ctx, datetime.now(timezone.utc) - timedelta(days=7)
+            ctx, datetime.now(UTC) - timedelta(days=7)
         )
         for msg in reviews:
             if msg.platform_msg_id == review_id:
@@ -285,9 +285,9 @@ class DouyinAdapter:
 
         cred.access_token = data["access_token"]
         cred.refresh_token = data.get("refresh_token") or cred.refresh_token
-        cred.expires_at = datetime.now(timezone.utc) + timedelta(seconds=int(data.get("expires_in", 7200)))
+        cred.expires_at = datetime.now(UTC) + timedelta(seconds=int(data.get("expires_in", 7200)))
         cred.refresh_expires_at = (
-            datetime.now(timezone.utc) + timedelta(seconds=int(data.get("refresh_expires_in", 2592000)))
+            datetime.now(UTC) + timedelta(seconds=int(data.get("refresh_expires_in", 2592000)))
         )
         if self._vault is not None:
             await self._vault.put(ctx.tenant_id, ctx.store_id, self.channel, cred)
@@ -319,7 +319,7 @@ class DouyinAdapter:
             if int(data.get("err_no", 0)) != 0:
                 raise RuntimeError(str(data))
             return str(data.get("data", {}).get("msg_id") or "")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("抖音 IM 下发失败，降级为站内记录", error=str(exc))
             return f"fallback:{int(time.time() * 1000)}"
 
@@ -338,7 +338,7 @@ class DouyinAdapter:
                 )
                 data = resp.json()
             return resp.status_code == 200 and int(data.get("err_no", -1)) == 0
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("抖音健康探针失败", tenant_id=ctx.tenant_id, error=str(exc))
             return False
 
@@ -352,7 +352,7 @@ class DouyinAdapter:
             payload = json.loads(body.decode("utf-8"))
         except ValueError as exc:
             raise ValueError("抖音回调报文非合法 JSON") from exc
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         messages: list[UnifiedMessage] = []
         event = payload.get("event") or payload.get("type") or "review"
         if "review" not in str(event):

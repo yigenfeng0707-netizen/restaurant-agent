@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
-
 from app.core.tenant import TenantContext, set_tenant_context
-from app.db.session import AsyncSessionFactory
 from app.models.kb import MenuItem
-from app.models.tenant import Store
+from sqlalchemy import select
 
 
 async def _seed_menu(db_session, tenant_id: int, store_id: int, name: str) -> MenuItem:

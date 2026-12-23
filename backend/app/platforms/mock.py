@@ -103,7 +103,7 @@ class MockWechatAdapter(_MockMixin, WechatOfficialAdapter):
 class MockMeituanAdapter(_MockMixin, MeituanAdapter):
     """美团 mock：内置种子门店订单/评价数据集，fetch_* 支持游标增量返回。"""
 
-    def __init__(self, vault=None, mock: bool | None = None) -> None:  # noqa: ARG002
+    def __init__(self, vault=None, mock: bool | None = None) -> None:
         super().__init__(vault=vault, mock=True)
         self._seed_orders: list[dict] | None = None
         self._seed_reviews: list[dict] | None = None
@@ -123,7 +123,7 @@ class MockMeituanAdapter(_MockMixin, MeituanAdapter):
 class MockDouyinAdapter(_MockMixin, DouyinAdapter):
     """抖音 mock：评价拉取返回种子数据，reply_review 按评级走人工/自动分支。"""
 
-    def __init__(self, vault=None, mock: bool | None = None) -> None:  # noqa: ARG002
+    def __init__(self, vault=None, mock: bool | None = None) -> None:
         super().__init__(vault=vault, mock=True)
 
     async def verify_callback(self, ctx: TenantContext, body: bytes, headers: dict) -> bool:
@@ -161,11 +161,8 @@ def make_adapter(
     env = env or settings.env
     mock_platforms = getattr(settings, "mock_platforms", None)
     if mock is None:
-        if mock_platforms is None:
-            # 配置项尚未落到 Settings 时：dev 环境默认走 mock，staging/prod 走真实
-            mock = env == "dev"
-        else:
-            mock = env == "dev" and bool(mock_platforms)
+        # 配置项尚未落到 Settings 时：dev 环境默认走 mock，staging/prod 走真实
+        mock = env == "dev" if mock_platforms is None else env == "dev" and bool(mock_platforms)
 
     if mock and channel in _MOCK_ADAPTERS:
         return _MOCK_ADAPTERS[channel](vault=vault)

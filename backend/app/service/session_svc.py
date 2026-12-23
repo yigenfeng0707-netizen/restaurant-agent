@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import hashlib
-import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import mask_phone
 from app.core.logging import get_logger
 from app.core.redis import get_redis
-from app.core.tenant import TenantContext
 from app.db.session import AsyncSessionFactory
 from app.models.message import AgentReply, Message, Session
 from app.models.tenant import Customer
@@ -59,7 +56,7 @@ async def check_idempotent(idem_key: str, handler: str, payload_hash: str | None
                 handler=handler,
                 payload_hash=payload_hash,
                 status="done",
-                created_at=datetime.now(timezone.utc),
+                created_at=datetime.now(UTC),
             )
             .on_conflict_do_nothing()
         )
@@ -105,7 +102,7 @@ async def get_or_create_session(
                 customer_id=cust_id,
                 channel=channel,
                 status="open",
-                started_at=datetime.now(timezone.utc),
+                started_at=datetime.now(UTC),
             )
             session.add(session_row)
             await session.flush()

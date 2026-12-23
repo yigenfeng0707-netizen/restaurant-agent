@@ -6,12 +6,10 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import AsyncSessionFactory
 from app.models.report import Invoice, Subscription
 from app.service.audit_svc import write_audit
-from app.service.quota_svc import PLAN_QUOTA
 
 PLAN_PRICE_MONTH = {"basic": Decimal("95"), "standard": Decimal("299"), "pro": Decimal("899")}
 ADDON_PRICE_PER_1K = Decimal("0.05")

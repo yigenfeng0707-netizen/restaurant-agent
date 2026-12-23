@@ -71,7 +71,7 @@ async def script_bank_reply(store_id: int, tenant_id: int, intent: str) -> str:
             row: Script | None = (await session.execute(stmt)).scalars().first()
         if row is not None and row.content:
             return row.content
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("话术库查询失败，使用内置兜底文案", intent=intent, error=str(e))
     return builtin
 

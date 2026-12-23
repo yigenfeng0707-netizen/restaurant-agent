@@ -11,16 +11,12 @@
 
 from __future__ import annotations
 
-from typing import TypeVar
-
 from sqlalchemy import Select, select
 
 from app.core.tenant import require_tenant_context
 
-T = TypeVar("T")
 
-
-def tenant_query(model: type[T]) -> Select:
+def tenant_query[T](model: type[T]) -> Select:
     """构造带租户过滤的查询；模型必须含 tenant_id 列。"""
     ctx = require_tenant_context()
     stmt = select(model)
