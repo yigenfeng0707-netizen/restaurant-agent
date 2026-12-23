@@ -12,6 +12,8 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl postgresql redis-server \
+    && PG_VER="$(ls /usr/share/postgresql | head -1)" \
+    && apt-get install -y --no-install-recommends "postgresql-${PG_VER}-pgvector" \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/ ./

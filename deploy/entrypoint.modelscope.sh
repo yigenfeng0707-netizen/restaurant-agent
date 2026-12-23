@@ -12,7 +12,8 @@ if [ -z "$RA_DEV_DATA_KEY_B64" ]; then
 fi
 
 echo "[space] 启动 PostgreSQL"
-pg_ctlcluster 15 main start 2>/dev/null || service postgresql start || postgres --version
+PG_VER="$(ls /etc/postgresql | head -1)"
+pg_ctlcluster "$PG_VER" main start 2>/dev/null || service postgresql start || postgres --version
 sleep 2
 su postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='ra'\" | grep -q 1 || psql -c \"CREATE USER ra WITH PASSWORD 'ra' SUPERUSER;\""
 su postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='restaurant_agent'\" | grep -q 1 || createdb -O ra restaurant_agent"
