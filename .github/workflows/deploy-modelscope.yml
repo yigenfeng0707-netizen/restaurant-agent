@@ -1,0 +1,40 @@
+name: Deploy to ModelScope Space
+
+# 推送到 main 自动部署到魔搭创空间（Docker 环境）：
+# 1. 将 deploy/Dockerfile.modelscope 复制为空间仓库根目录 Dockerfile（ModelSpace 约定）；
+# 2. 强推到魔搭空间的 git 仓库，魔搭自动构建镜像并运行（应用监听 7860）。
+#
+# 前置条件（仓库 Secrets 配置）：
+#   MS_USERNAME — 魔搭账号用户名（git 认证用）
+#   MS_TOKEN    — 魔搭访问令牌（modelscope.cn → 账号设置 → 访问令牌）
+#   MS_OWNER    — 空间归属（个人空间即用户名）
+#   MS_SPACE    — 空间名（需先在魔搭网页创建「Docker」类型空间，空仓库即可）
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: modelscope-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 准备空间构建入口（根目录 Dockerfile）
+        run: |
+          cp deploy/Dockerfile.modelscope Dockerfile
+          git config user.name "github-actions[bot]"
+          git config user.email "actions@github.com"
+          git add Dockerfile
+          git diff --cached --quiet || git commit -m "ci: 空间构建入口 Dockerfile（由 GitHub Actions 生成）"
+
+      - name: 推送到魔搭空间仓库（触发自动构建）
+        run: |
+          git remote add modelscope \
+            "https://${{ secrets.MS_USERNAME }}:${{ secrets.MS_TOKEN }}@www.modelscope.cn/spaces/${{ secrets.MS_OWNER }}/${{ secrets.MS_SPACE }}.git"
+          git push modelscope HEAD:main --force
