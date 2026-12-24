@@ -56,7 +56,7 @@
 ## 其它
 
 - [x] 🟡 compose 文件无明文密钥 —— deploy/*.yml 全部 `${ENV}` 插值 + prod override 强制校验（config `_prod_guards`）
-- [x] ✅ CVE 基线扫描 —— CI build job 加 Trivy 镜像扫描（HIGH/CRITICAL 阻断，ignore-unfixed）+ `.github/dependabot.yml`（pip + github-actions 每周 PR）；**生产 Registry 镜像接入后覆盖更全**
+- [x] ✅ CVE 基线扫描 —— CI build job Trivy 镜像扫描（CRITICAL 阻断、已知 HIGH 依 `.trivyignore` 基线接受）+ `.github/dependabot.yml`（pip + github-actions 每周 PR）；已修复 PyJWT→2.14 / cryptography→46；生产 Registry 镜像接入后覆盖更全
 - [ ] 🟡 应急联系人/告警通路验证 —— 需发一次企微机器人实测
 
 ---

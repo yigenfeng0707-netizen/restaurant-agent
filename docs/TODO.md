@@ -261,4 +261,7 @@
   （行数基线/50 单金额一致/审计链连续/10 条密文解密）
 - ✅ 顺带修复 `audit_svc` detail 白名单缺 consent/privacy/request_type/customer_id 键
   （privacy.request 审计此前静默丢键）
+- ✅ Trivy CVE 基线落地：修复升级 PyJWT 2.14.0（CVE-2026-102267/102268）与
+  cryptography 46.0.7（CVE-2026-26007）；starlette/cryptography 已知 HIGH 依
+  `.trivyignore` 基线接受（修复版与 fastapi 0.116 生态不兼容，待上游兼容后升级移除），CI 最终全绿
 - ⬜ 生产侧：DBA 落地账号矩阵、首次季度演练在生产备份执行、Registry 镜像 CVE 覆盖
