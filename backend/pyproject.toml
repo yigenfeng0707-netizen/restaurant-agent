@@ -21,8 +21,8 @@ dependencies = [
     # 定时与异步任务
     "APScheduler>=3.11,<3.12",
     # 安全
-    "cryptography>=44,<46",   # AES-GCM 字段级加密
-    "PyJWT>=2.10,<2.11",      # JWT 会话
+    "cryptography>=46,<47",   # AES-GCM 字段级加密（Trivy CVE 基线：46.0.5 修复）
+    "PyJWT>=2.14,<2.15",     # JWT 会话（Trivy CVE 基线：2.14.0 修复）
     "pyotp>=2.9,<2.10",       # 管理后台双因素 TOTP
     # 结构化日志
     "structlog>=25.1,<26",
