@@ -1,0 +1,9 @@
+# Trivy CVE 基线（spec 05 §11：已知 HIGH 接受为基线，CRITICAL 阻断）
+# 理由：修复版与当前 fastapi 0.116 生态不兼容（starlette 0.49+/1.x 需 fastapi 0.117+），
+# 等待上游兼容后升级并移除对应条目；cryptography 49+/50+ 评估后跟进。
+# 新增 CRITICAL 或未列 HIGH 会阻断 CI（exit-code=1）。
+CVE-2026-69247
+CVE-2026-69249
+CVE-2025-62727
+CVE-2026-48818
+CVE-2026-54283
