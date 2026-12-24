@@ -41,11 +41,22 @@
 
 `deploy/Dockerfile.modelscope` 是**单容器自包含**镜像（创空间无 sidecar）：
 
-- 内置 PostgreSQL 16 + Redis 7，容器启动时自动建库/跑迁移/灌种子；
+- 内置 PostgreSQL 17 + Redis 7，容器启动时自动建库/跑迁移/灌种子；
 - web（uvicorn，**监听 7860**，魔搭平台转发端口）+ worker（后台进程）同容器；
 - LLM 默认 mock 模式（`RA_ENABLE_MOCK_LLM=true`），无厂商资质也能完整体验对话链路；
 - 数据密钥每次启动随机生成（演示环境无持久加密数据）；
 - **数据不持久**：空间重建/重启后数据库重置。
+
+## 前端访问入口（重要）
+
+- 空间页面 `https://www.modelscope.cn/studios/<owner>/<space>` 是魔搭的 SPA 落地页，**不是应用本身**；
+- 真实应用走直连域名：`https://<owner>-<space>.ms.show/`
+  （本空间：https://gsym236998-restaurant-agent.ms.show/ ），浏览器打开即自动跳管理后台 `/admin/`；
+- 管理后台：`/admin/`（餐饮小门店智能体管理后台）；门店端 H5：`/miniapp/`；
+- 根路径 `/` 按 Accept 分流：浏览器（Accept 含 text/html）302 → `/admin/`；API 调用返回 JSON
+  `{"app":..., "admin":"/admin/", "miniapp":"/miniapp/"}`；
+- 排障提示：curl 直连 ms.show 需带浏览器头（UA/Accept），否则 WAF 返回
+  「当前接口不支持通过SDK Token直接访问」。
 
 ## 手动触发部署（本地直推）
 

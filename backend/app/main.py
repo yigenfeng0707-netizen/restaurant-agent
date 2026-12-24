@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routers import health, miniapp, ops
@@ -91,8 +91,12 @@ def create_app() -> FastAPI:
     app.include_router(admin_business.router, prefix=api)
     app.include_router(miniapp.router, prefix=api)
 
-    @app.get("/", summary="根路径")
-    async def root() -> dict:
+    @app.get("/", summary="根路径", response_model=None)
+    async def root(request: Request) -> dict | RedirectResponse:
+        """API/健康检查返回 JSON；浏览器（Accept 含 text/html）直接进入管理后台入口。"""
+        accept = request.headers.get("accept", "")
+        if "text/html" in accept or "application/xhtml+xml" in accept:
+            return RedirectResponse("/admin/", status_code=302)
         return {"app": "restaurant-agent", "version": "0.1.0", "docs": "/docs",
                 "admin": "/admin/", "miniapp": "/miniapp/"}
 
