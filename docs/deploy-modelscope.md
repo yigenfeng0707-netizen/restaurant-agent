@@ -69,6 +69,21 @@ git push --force "https://oauth2:<MS_TOKEN>@www.modelscope.cn/studios/<MS_OWNER>
 > **master**。大 pack 会被魔搭 WAF 拦截，首次部署建议分批提交（每次一个目录），之后用
 > 增量提交（`git fetch` 远端后 `git commit-tree HEAD^{tree} -p <远端HEAD>`）推送。
 
+## 已知限制：推送 master 不自动触发重建（2026-12-26 验证）
+
+部署 workflow 推送 master **只同步代码，不触发容器重建**——空间继续跑旧镜像，
+根路径仍返回老版本 JSON（`{"app":...}`）。要让新镜像生效，需在空间页面点一次
+**「重新部署」**（或 API `PUT /api/v1/studio/{owner}/{name}/reset_restart`，
+需空间登录态 cookie，访问令牌不够；GET 会回 405/HTML，POST 回 500）。
+
+推论：**master 内容无变化时重复推送也不会重建**；CI/CD 链路每次发布须伴随一次
+真实内容变更 + 页面「重新部署」，二者缺一不可。
+
+另：ms.show 直连域名的 WAF 会拦截**所有携带 `Authorization` 头的请求**
+（Code 10010101007「当前接口不支持通过SDK Token直接访问」）——不带 Bearer 的
+login 可通过，带令牌的 admin/ops 端点全部被拦；浏览器正常访问不受影响
+（页面走 cookies，不带 Bearer）。空间侧自动化验收只能走浏览器或页面操作。
+
 ## 故障排查
 
 | 现象 | 处理 |
@@ -78,3 +93,5 @@ git push --force "https://oauth2:<MS_TOKEN>@www.modelscope.cn/studios/<MS_OWNER>
 | 空间访问 502 | 应用须监听 **7860**；检查空间日志中 uvicorn 是否启动 |
 | push 到魔搭 401 | git 认证用户名必须为 `oauth2`（不是魔搭用户名），密码为访问令牌 |
 | push 报 403 `YUNWAF_CLIENT_UNCLASSIFIED` | 魔搭 WAF 拦截大 pack；用增量提交（fetch 远端 + commit-tree 叠加），首次部署分批推 |
+| 推送后空间仍跑旧镜像 | 推送不触发重建；页面点一次「重新部署」，见「已知限制」一节 |
+| curl 带 Authorization 被拦（Code 10010101007） | ms.show WAF 行为，浏览器不受影响；自动化验收走浏览器页面 |
