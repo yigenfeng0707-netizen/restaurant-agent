@@ -45,3 +45,13 @@ jobs:
           NEW=$(git commit-tree 'HEAD^{tree}' -p "$BASE" \
             -m "deploy: sync from GitHub $(git rev-parse --short HEAD)")
           git push modelscope ${NEW}:refs/heads/master
+
+      # 推送 master 只同步代码、不触发重建（2026-12-26 验证），须再调 reset_restart API
+      # 触发容器重建；访问令牌（MS_TOKEN）直接可用，不需要页面登录态。
+      - name: 触发空间重建（API reset_restart）
+        env:
+          MS_TOKEN: ${{ secrets.MS_TOKEN }}
+        run: |
+          curl -sf -X PUT \
+            -H "Authorization: Bearer $MS_TOKEN" \
+            "https://www.modelscope.cn/api/v1/studio/${{ secrets.MS_OWNER }}/${{ secrets.MS_SPACE }}/reset_restart"

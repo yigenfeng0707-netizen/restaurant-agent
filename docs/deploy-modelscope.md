@@ -73,16 +73,28 @@ git push --force "https://oauth2:<MS_TOKEN>@www.modelscope.cn/studios/<MS_OWNER>
 
 部署 workflow 推送 master **只同步代码，不触发容器重建**——空间继续跑旧镜像，
 根路径仍返回老版本 JSON（`{"app":...}`）。要让新镜像生效，需在空间页面点一次
-**「重新部署」**（或 API `PUT /api/v1/studio/{owner}/{name}/reset_restart`，
-需空间登录态 cookie，访问令牌不够；GET 会回 405/HTML，POST 回 500）。
+**「重新部署」**。
 
-推论：**master 内容无变化时重复推送也不会重建**；CI/CD 链路每次发布须伴随一次
-真实内容变更 + 页面「重新部署」，二者缺一不可。
+**但重建可以走 API 触发**（2026-12-26 实测成功，不必人工点页面）：
+
+```bash
+curl -X PUT -H "Authorization: Bearer $MS_TOKEN" \
+  "https://www.modelscope.cn/api/v1/studio/<owner>/<space>/reset_restart"
+# → {"Code":200,"Data":{},"Message":"success"}
+```
+
+要点：方法必须是 **PUT**、路径前缀 **/api/v1**（试 POST/PUT 于 /api/v2、/v1 裸路径
+均回 405「Unexpected Server Error」）；魔搭访问令牌（git 认证那个）直接可用，
+不需要页面登录态 cookie。Space 详情页「重新部署」按钮调的就是这个端点。
+
+推论：**master 内容无变化时重复推送也不会重建**；每次发布 = 推送内容变更 +
+API 触发重建（或页面点击），二者缺一不可。
 
 另：ms.show 直连域名的 WAF 会拦截**所有携带 `Authorization` 头的请求**
 （Code 10010101007「当前接口不支持通过SDK Token直接访问」）——不带 Bearer 的
 login 可通过，带令牌的 admin/ops 端点全部被拦；浏览器正常访问不受影响
-（页面走 cookies，不带 Bearer）。空间侧自动化验收只能走浏览器或页面操作。
+（页面走 cookies，不带 Bearer）。空间侧带认证 API 验收只能走浏览器或
+www.modelscope.cn 的 API 域（reset_restart 等空间管理 API 在 API 域，不受此限）。
 
 ## 故障排查
 
@@ -93,5 +105,5 @@ login 可通过，带令牌的 admin/ops 端点全部被拦；浏览器正常访
 | 空间访问 502 | 应用须监听 **7860**；检查空间日志中 uvicorn 是否启动 |
 | push 到魔搭 401 | git 认证用户名必须为 `oauth2`（不是魔搭用户名），密码为访问令牌 |
 | push 报 403 `YUNWAF_CLIENT_UNCLASSIFIED` | 魔搭 WAF 拦截大 pack；用增量提交（fetch 远端 + commit-tree 叠加），首次部署分批推 |
-| 推送后空间仍跑旧镜像 | 推送不触发重建；页面点一次「重新部署」，见「已知限制」一节 |
+| 推送后空间仍跑旧镜像 | 推送不触发重建；API `PUT /api/v1/studio/<owner>/<space>/reset_restart`（Bearer 访问令牌）或页面点「重新部署」，见「已知限制」一节 |
 | curl 带 Authorization 被拦（Code 10010101007） | ms.show WAF 行为，浏览器不受影响；自动化验收走浏览器页面 |
