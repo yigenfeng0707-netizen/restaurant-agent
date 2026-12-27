@@ -1,0 +1,11 @@
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.preview {
+  margin: 8px 0 4px;
+  font-size: 14px;
+  line-height: 1.6;
+}

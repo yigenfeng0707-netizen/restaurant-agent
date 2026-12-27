@@ -316,5 +316,8 @@
   TOP 账号、失败来源 IP、最近认证事件）与 `/admin/analytics/customer-profile`（规模/同意率/标签/
   频次分桶/渠道构成/高价值 TOP10，手机号 L4 不展示）；管理后台新增「登录行为」「顾客画像」页签
 - ✅ 审计跨租户：平台角色查询审计不再按 tenant 过滤（租户角色仍隔离）
+- ✅ 门店端原生小程序工程 `miniapp/`（可导入微信开发者工具）：登录/看板/简报/备货/消息 5 页，
+  复用 `/api/v1/miniapp/*`，令牌走 `X-Access-Token`（网关占用 Authorization），`urlCheck=false`
+- ⬜ 顾客端（C 端）页面与服务端 code2session 正式接入（当前仅微信消息回调，无 C 端 UI）
 - ⬜ 生产侧：平台角色账号初始化（platform_ops/platform_founder）与首登改密演练
 

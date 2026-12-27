@@ -1,0 +1,30 @@
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.qty {
+  font-size: 13px;
+  color: #4f6ef2;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.mini {
+  flex: 1;
+  height: 34px;
+  line-height: 34px;
+  font-size: 13px;
+  padding: 0;
+  margin: 0;
+}

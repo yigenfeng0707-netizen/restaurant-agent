@@ -1,0 +1,12 @@
+.kpi-row {
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.kpi {
+  flex: 1;
+  background: #f7f8fc;
+  border-radius: 10px;
+  padding: 12px;
+}

@@ -1,0 +1,13 @@
+.login {
+  padding: 54px 24px 24px;
+}
+
+.title {
+  font-size: 22px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.sub {
+  margin-bottom: 20px;
+}

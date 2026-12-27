@@ -1,0 +1,65 @@
+/**
+ * 请求封装
+ * - BASE：后端地址（演示空间；正式环境换成自有已备案域名）
+ * - 令牌走 X-Access-Token：演示空间网关会注入自己的 Authorization 头，用它会 403
+ */
+const BASE = "https://gsym236998-restaurant-agent.ms.show";
+
+function request(path, options) {
+  const opts = options || {};
+  const token = wx.getStorageSync("ra_token");
+  const header = { "Content-Type": "application/json" };
+  if (token) header["X-Access-Token"] = token;
+
+  return new Promise(function (resolve, reject) {
+    wx.request({
+      url: BASE + path,
+      method: opts.method || "GET",
+      data: opts.data || {},
+      header: header,
+      success: function (res) {
+        if (res.statusCode === 401) {
+          wx.removeStorageSync("ra_token");
+          wx.reLaunch({ url: "/pages/login/index" });
+          reject(new Error("登录已过期，请重新登录"));
+          return;
+        }
+        if (res.statusCode >= 400) {
+          const d = res.data || {};
+          reject(new Error(d.detail || d.message || "请求失败（" + res.statusCode + "）"));
+          return;
+        }
+        resolve(res.data);
+      },
+      fail: function (err) {
+        reject(new Error((err && err.errMsg) || "网络异常"));
+      },
+    });
+  });
+}
+
+const api = {
+  login: function (code) {
+    return request("/api/v1/miniapp/auth/login", { method: "POST", data: { code: code } });
+  },
+  dashboard: function (storeId, date) {
+    return request("/api/v1/miniapp/dashboard?store_id=" + storeId + (date ? "&d=" + date : ""));
+  },
+  brief: function (storeId, date) {
+    return request("/api/v1/miniapp/brief?store_id=" + storeId + (date ? "&d=" + date : ""));
+  },
+  forecast: function (storeId, date) {
+    return request("/api/v1/miniapp/forecast?store_id=" + storeId + (date ? "&d=" + date : ""));
+  },
+  forecastFeedback: function (forecastId, adopted, actualQty) {
+    return request("/api/v1/miniapp/forecast/feedback", {
+      method: "POST",
+      data: { forecast_id: forecastId, adopted: adopted, actual_qty: actualQty },
+    });
+  },
+  messages: function (storeId, page) {
+    return request("/api/v1/miniapp/messages?store_id=" + storeId + "&page=" + (page || 1));
+  },
+};
+
+module.exports = { api: api, BASE: BASE, request: request };

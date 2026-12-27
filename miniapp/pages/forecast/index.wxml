@@ -1,0 +1,29 @@
+<view class="page">
+  <view class="card">
+    <view class="muted">{{storeName}} · 次日备货建议（15:00 生成）</view>
+    <view wx:if="{{hitRate !== null}}" class="muted" style="margin-top:6px">历史命中率 {{hitRate}}%</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="card empty">加载中…</view>
+  <view wx:elif="{{error}}" class="card"><view class="msg">{{error}}</view></view>
+  <view wx:elif="{{items.length === 0}}" class="card empty">暂无备货建议（每日 15:00 生成）</view>
+
+  <view class="card" wx:for="{{items}}" wx:key="id">
+    <view class="row">
+      <view class="name">{{item.item_name}}</view>
+      <view class="qty">
+        建议 {{item.suggest_qty}}
+        <text wx:if="{{item.suggest_qty_low !== null && item.suggest_qty_high !== null}}">（{{item.suggest_qty_low}}~{{item.suggest_qty_high}}）</text>
+      </view>
+    </view>
+    <view class="muted" wx:if="{{item.confidence !== null}}">置信度 {{item.confidence}}</view>
+
+    <view class="actions" wx:if="{{!item.done}}">
+      <button class="ghost mini" data-id="{{item.id}}" bindtap="adopt">采纳</button>
+      <button class="ghost mini" data-id="{{item.id}}" bindtap="reject">不采纳</button>
+    </view>
+    <view class="muted" wx:else>已反馈</view>
+  </view>
+
+  <button class="ghost" bindtap="reload" loading="{{loading}}">刷新</button>
+</view>

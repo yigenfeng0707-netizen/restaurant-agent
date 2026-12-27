@@ -1,0 +1,17 @@
+<view class="page login">
+  <view class="title">门店助手</view>
+  <view class="muted sub">餐饮小门店智能体 · 门店端</view>
+
+  <label>登录码（演示环境可填任意非空字符串，如 demo）</label>
+  <input value="{{code}}" bindinput="onInput" placeholder="演示 code" />
+
+  <view wx:if="{{wxCode}}" class="muted" style="margin-top:8px">已获取微信登录凭证，可直接进入</view>
+  <view wx:if="{{error}}" class="msg">{{error}}</view>
+
+  <button class="primary" style="margin-top:20px" loading="{{loading}}" bindtap="submit">进入门店</button>
+
+  <view class="muted" style="margin-top:18px">
+    正式环境：前端提交 wx.login 的 code，后端调用微信 code2session 换取 openid 后再签发令牌。
+    当前演示环境后端未配置 AppSecret，因此允许任意 code（仅非生产）。
+  </view>
+</view>

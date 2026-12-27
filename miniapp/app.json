@@ -1,0 +1,30 @@
+{
+  "pages": [
+    "pages/login/index",
+    "pages/dash/index",
+    "pages/brief/index",
+    "pages/forecast/index",
+    "pages/msg/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "门店助手",
+    "navigationBarBackgroundColor": "#4f6ef2",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#f4f5f9",
+    "enablePullDownRefresh": false
+  },
+  "tabBar": {
+    "color": "#8a90a0",
+    "selectedColor": "#4f6ef2",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
+    "list": [
+      { "pagePath": "pages/dash/index", "text": "看板" },
+      { "pagePath": "pages/brief/index", "text": "简报" },
+      { "pagePath": "pages/forecast/index", "text": "备货" },
+      { "pagePath": "pages/msg/index", "text": "消息" }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

@@ -1,0 +1,16 @@
+{
+  "description": "餐饮门店助手（原生微信小程序，复用 /api/v1/miniapp 接口）",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "./",
+  "appid": "touristappid",
+  "projectname": "restaurant-agent-store",
+  "libVersion": "3.5.5",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "ignoreDevUnusedFiles": true
+  }
+}
