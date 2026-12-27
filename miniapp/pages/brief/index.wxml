@@ -5,7 +5,7 @@
     <view wx:if="{{loading}}" class="empty">加载中…</view>
     <view wx:elif="{{note}}" class="empty">{{note}}</view>
     <block wx:else>
-      <view class="card-title">今日要点</view>
+      <view class="card-title">昨日经营简报</view>
       <text class="content" user-select>{{text}}</text>
     </block>
 

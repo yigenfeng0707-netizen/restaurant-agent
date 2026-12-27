@@ -7,7 +7,7 @@
     <block wx:else>
       <view class="kpi-row">
         <view class="kpi">
-          <view class="muted">当日营收</view>
+          <view class="muted">营收</view>
           <view class="big">￥{{data.revenue || "0"}}</view>
         </view>
         <view class="kpi">

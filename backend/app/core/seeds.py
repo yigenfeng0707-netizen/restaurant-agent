@@ -180,8 +180,45 @@ async def bootstrap_demo_superadmin(session) -> bool:
     return False
 
 
+async def seed_demo_tenant_store(session) -> bool:  # type: ignore[no-untyped-def]
+    """演示模式：创建租户 1 / 门店 1，让看板、简报、备货与门店端有归属主体。"""
+    from sqlalchemy import text
+
+    from app.config import get_settings
+
+    if not get_settings().demo_mode:
+        return False
+    with without_tenant_filter():
+        await session.execute(
+            text(
+                "INSERT INTO tenants (id, name, plan_type, status, quota_tokens_month, max_stores, "
+                "max_turns_per_day) OVERRIDING SYSTEM VALUE "
+                "VALUES (1, '老王餐饮（演示）', 'pro', 'active', 300000, 3, 800) "
+                "ON CONFLICT (id) DO NOTHING"
+            )
+        )
+        await session.execute(
+            text(
+                "INSERT INTO stores (id, tenant_id, name, status, city, address, timezone, "
+                "business_hours, booking_rules, delivery_radius) OVERRIDING SYSTEM VALUE "
+                "VALUES (1, 1, '中山路店', 'open', '杭州', '中山路 88 号', 'Asia/Shanghai', "
+                "'{}'::jsonb, '{}'::jsonb, 3) "
+                "ON CONFLICT (id) DO NOTHING"
+            )
+        )
+        for table in ("tenants", "stores"):
+            await session.execute(
+                text(
+                    f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                    f"GREATEST((SELECT COALESCE(MAX(id), 0) FROM {table}), 1))"
+                )
+            )
+    print("[bootstrap] 演示租户/门店已就绪（tenant 1 / store 1）")
+    return True
+
+
 async def seed_demo_activity(
-    session, tenant_id: int = 1, store_id: int = 1, customers: int = 48, days: int = 60
+    session, tenant_id: int = 1, store_id: int = 1, customers: int = 60, days: int = 60
 ) -> bool:  # type: ignore[no-untyped-def]
     """演示模式：生成顾客与订单样本，供「顾客画像 / 登录行为」演示（已有顾客则跳过）。"""
     import datetime as dt
@@ -233,7 +270,7 @@ async def seed_demo_activity(
     seq = 0
     for idx, person in enumerate(people):
         # 复购分布：约 25% 高频，40% 中频，其余低频；10% 订单为无顾客归属
-        volume = rnd.choices([1, 2, 3, 5, 8, 12], weights=[30, 25, 18, 14, 8, 5])[0]
+        volume = rnd.choices([4, 8, 12, 16, 20, 28], weights=[15, 20, 20, 20, 15, 10])[0]
         for _ in range(volume):
             seq += 1
             placed = now - dt.timedelta(days=rnd.randint(0, days), hours=rnd.randint(0, 22))
@@ -256,7 +293,57 @@ async def seed_demo_activity(
             )
     session.add_all(orders)
     await session.flush()
-    print(f"[seed] 演示样本：{len(people)} 位顾客 / {len(orders)} 笔订单")
+
+    # 菜单与订单明细：看板 TOP 销量、备货预测都依赖这两张表
+    from app.models.kb import MenuItem
+    from app.models.trade import OrderItem
+
+    menu_seed = [
+        ("招牌牛肉面", "主食", 28, 9),
+        ("酸菜鱼", "热菜", 68, 24),
+        ("小炒黄牛肉", "热菜", 58, 21),
+        ("凉拌黄瓜", "凉菜", 16, 4),
+        ("冰豆花", "甜品", 12, 3),
+        ("柠檬茶", "饮品", 15, 4),
+    ]
+    menu: list[MenuItem] = [
+        MenuItem(
+            tenant_id=tenant_id,
+            store_id=store_id,
+            name=name,
+            category=category,
+            price=price,
+            cost=cost,
+            is_available=True,
+        )
+        for name, category, price, cost in menu_seed
+    ]
+    session.add_all(menu)
+    await session.flush()
+
+    lines: list[OrderItem] = []
+    for order in orders:
+        if rnd.random() > 0.85:
+            continue
+        for item in rnd.sample(menu, rnd.randint(1, 3)):
+            qty = rnd.randint(1, 2)
+            lines.append(
+                OrderItem(
+                    tenant_id=tenant_id,
+                    order_id=order.id,
+                    menu_item_id=item.id,
+                    name=item.name,
+                    quantity=qty,
+                    unit_price=item.price,
+                    subtotal=float(item.price) * qty,
+                )
+            )
+    session.add_all(lines)
+    await session.flush()
+    print(
+        f"[seed] 演示样本：{len(people)} 位顾客 / {len(orders)} 笔订单 / "
+        f"{len(menu)} 个菜品 / {len(lines)} 条明细"
+    )
     return True
 
 
@@ -269,6 +356,7 @@ async def run(*, bootstrap_admin: bool = False) -> None:
         if bootstrap_admin:
             await bootstrap_admin_user(session)
         await bootstrap_demo_superadmin(session)
+        await seed_demo_tenant_store(session)
         await seed_demo_activity(session)
         await session.commit()
         print("[seed] 种子数据完成（路由 7 / 护栏 6 / 意图 7 / 话术 4；管理员不自动创建）")

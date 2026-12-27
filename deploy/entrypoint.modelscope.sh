@@ -37,6 +37,11 @@ python -m app.core.seeds --bootstrap-admin || echo "[space] 种子数据已存�
 echo "[space] 演示管理员：${RA_BOOTSTRAP_ADMIN_PHONE}（初始口令见部署变量，首登强制改密）"
 echo "[space] 演示超管：${RA_DEMO_SUPERADMIN_PHONE}（免 2FA，口令见 RA_DEMO_SUPERADMIN_PASSWORD）"
 
+# 演示数据回填：聚合近 14 天指标 + 生成当日简报/次日备货，让门店端看板非空。
+if [ "$RA_DEMO_MODE" = "true" ]; then
+  python -m app.core.demo_backfill || echo "[space] 演示回填失败（不影响启动）"
+fi
+
 echo "[space] 启动 worker（后台）"
 python -m app.tasks.worker > /tmp/worker.log 2>&1 &
 

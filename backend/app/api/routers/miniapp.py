@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -42,7 +42,8 @@ async def dashboard(store_id: int, principal: Annotated[Principal, Depends(requi
     from app.db.session import AsyncSessionFactory
     from app.models.report import DailyMetric
 
-    stat_date = d or date.today()
+    # 指标由 01:00 任务聚合「昨日」，缺省取昨日；显式传 d 时按传入日期
+    stat_date = d or (date.today() - timedelta(days=1))
     async with AsyncSessionFactory() as session:
         stmt = select(DailyMetric).where(DailyMetric.store_id == store_id, DailyMetric.stat_date == stat_date)
         if principal.tenant_id is not None:
@@ -66,7 +67,7 @@ async def brief(store_id: int, principal: Annotated[Principal, Depends(require_p
     from app.db.session import AsyncSessionFactory
     from app.models.report import Briefing
 
-    briefing_date = d or date.today()
+    briefing_date = d or (date.today() - timedelta(days=1))
     async with AsyncSessionFactory() as session:
         stmt = select(Briefing).where(Briefing.store_id == store_id, Briefing.briefing_date == briefing_date)
         if principal.tenant_id is not None:
@@ -86,7 +87,7 @@ async def forecast(store_id: int, principal: Annotated[Principal, Depends(requir
     from app.db.session import AsyncSessionFactory
     from app.models.report import RestockSuggestion
 
-    suggest_date = d or date.today()
+    suggest_date = d or (date.today() + timedelta(days=1))
     async with AsyncSessionFactory() as session:
         stmt = select(RestockSuggestion).where(
             RestockSuggestion.store_id == store_id, RestockSuggestion.suggest_date == suggest_date
