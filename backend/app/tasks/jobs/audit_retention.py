@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import delete, text
+from sqlalchemy import text
 
 from app.core.logging import get_logger
 from app.db.session import AsyncSessionFactory
@@ -27,17 +27,25 @@ PARTITIONS_AHEAD = 2  # 预建的未来月份数
 
 
 async def _batch_delete(session, model, cutoff) -> int:  # type: ignore[no-untyped-def]
-    """按批删除旧记录，返回删除总数。"""
+    """按批删除旧记录，返回删除总数。
+
+    PostgreSQL 不支持 `DELETE ... LIMIT`，使用 ctid 子查询分批（兼容分区表/普通表）。
+    """
+    table = model.__tablename__
+    if table not in ("audit_logs", "guardrail_audit"):
+        raise ValueError(f"不允许清理表: {table}")
+    stmt = text(
+        f"DELETE FROM {table} WHERE ctid IN ("
+        f"SELECT ctid FROM {table} WHERE created_at < :cutoff LIMIT :batch_size)"
+    )
     total = 0
     while True:
-        result = await session.execute(
-            delete(model).where(model.created_at < cutoff).limit(BATCH_SIZE)  # type: ignore[attr-defined]
-        )
+        result = await session.execute(stmt, {"cutoff": cutoff, "batch_size": BATCH_SIZE})
         deleted = result.rowcount or 0
         total += deleted
+        await session.commit()
         if deleted < BATCH_SIZE:
             break
-        await session.commit()
     return total
 
 

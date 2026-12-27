@@ -92,16 +92,18 @@ def redis_mock(monkeypatch) -> Iterator:  # type: ignore[no-untyped-def]
 
 @pytest_asyncio.fixture
 async def tenants(db_session):  # type: ignore[no-untyped-def]
+    from app.db.tenant import without_tenant_filter
     from app.models.tenant import Store, Tenant
 
-    t1 = Tenant(name="测试商户A", plan_type="standard", quota_tokens_month=250000, status="active")
-    t2 = Tenant(name="测试商户B", plan_type="basic", quota_tokens_month=80000, status="active")
-    db_session.add_all([t1, t2])
-    await db_session.flush()
-    s1 = Store(tenant_id=t1.id, name="A-门店1", status="open")
-    s2 = Store(tenant_id=t2.id, name="B-门店1", status="open")
-    db_session.add_all([s1, s2])
-    await db_session.commit()
+    with without_tenant_filter():
+        t1 = Tenant(name="测试商户A", plan_type="standard", quota_tokens_month=250000, status="active")
+        t2 = Tenant(name="测试商户B", plan_type="basic", quota_tokens_month=80000, status="active")
+        db_session.add_all([t1, t2])
+        await db_session.flush()
+        s1 = Store(tenant_id=t1.id, name="A-门店1", status="open")
+        s2 = Store(tenant_id=t2.id, name="B-门店1", status="open")
+        db_session.add_all([s1, s2])
+        await db_session.commit()
     return {"t1": t1, "t2": t2, "s1": s1, "s2": s2}
 
 
@@ -131,14 +133,27 @@ async def admin_user(db_session, tenants):  # type: ignore[no-untyped-def]
 
 @pytest_asyncio.fixture
 async def client(db_session, tenants) -> AsyncIterator[AsyncClient]:  # type: ignore[no-untyped-def]
-    """httpx 异步客户端：直连 FastAPI app，携带合法 JWT。"""
-    from app.core.security import create_access_token
+    """httpx 异步客户端：直连 FastAPI app，携带合法 JWT（对应真实 active 账号）。"""
+    from app.core.security import create_access_token, hash_password
     from app.db.session import get_db
     from app.main import app
+    from app.models.tenant import User
+
+    user = User(
+        tenant_id=tenants["t1"].id,
+        user_type="admin",
+        name="测试管理员",
+        phone_mac="clientmac1",
+        password_hash=hash_password("passw0rd!"),
+        status="active",
+        token_version=1,
+    )
+    db_session.add(user)
+    await db_session.commit()
 
     token = create_access_token(
-        "9",
-        claims={"tenant_id": tenants["t1"].id, "role": "tenant_admin", "scope": "admin"},
+        str(user.id),
+        claims={"tenant_id": tenants["t1"].id, "role": "tenant_admin", "scope": "admin", "tv": 1},
     )
 
     async def _override_db() -> AsyncIterator[AsyncSession]:

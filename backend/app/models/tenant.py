@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -98,6 +99,10 @@ class User(Base, TimestampMixin, TenantScopedMixin):
     totp_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # L4 密文（BYTEA）
     totp_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
@@ -105,6 +110,46 @@ class User(Base, TimestampMixin, TenantScopedMixin):
         CheckConstraint("user_type IN ('admin','staff')", "users_user_type_check"),
         CheckConstraint("status IN ('active','disabled')", "users_status_check"),
     )
+
+
+class AuthRefreshToken(Base):
+    """刷新令牌记录（E1-01）：jti 轮换、重放撤销、登出撤销。"""
+
+    __tablename__ = "auth_refresh_tokens"
+    __data_level_default__ = DataLevel.L2
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    replaced_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class UserRecoveryCode(Base):
+    """TOTP 一次性恢复码（只存哈希，使用后置 used_at）。"""
+
+    __tablename__ = "user_recovery_codes"
+    __data_level_default__ = DataLevel.L2
+    __data_level__ = {"code_hash": DataLevel.L4}
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (UniqueConstraint("user_id", "code_hash", name="urc_user_hash_key"),)
 
 
 class UserStoreLink(Base, TimestampMixin):
@@ -212,4 +257,14 @@ class Customer(Base, TimestampMixin, SoftDeleteMixin, TenantScopedMixin):
     )
 
 
-__all__ = ["Customer", "EncryptionKey", "PlatformAccount", "Store", "Tenant", "User", "UserStoreLink"]
+__all__ = [
+    "AuthRefreshToken",
+    "Customer",
+    "EncryptionKey",
+    "PlatformAccount",
+    "Store",
+    "Tenant",
+    "User",
+    "UserRecoveryCode",
+    "UserStoreLink",
+]

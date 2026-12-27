@@ -43,8 +43,13 @@ class Settings(BaseSettings):
     # ---- 会话与认证 ----
     jwt_secret: str = Field(default="dev-only-change-me", description="JWT 签名密钥，生产由环境注入")
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 120
-    refresh_token_expire_days: int = 30
+    # E1-01：短期 access + 最长 7 天 refresh（rotate/revoke）。
+    access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 7
+    login_max_fails_per_account: int = 5
+    login_max_fails_per_ip: int = 20
+    login_lock_seconds: int = 900
+    password_min_length: int = 12
 
     # ---- 字段级加密（L3/L4、平台凭证） ----
     # 密钥引用 ID：真实主密钥存放在 KMS / 加密配置中心，本配置仅存引用。

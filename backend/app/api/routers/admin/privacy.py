@@ -38,7 +38,7 @@ class RejectIn(BaseModel):
     reason: str = Field(min_length=1, description="法定理由（必填）")
 
 
-@router.post("/privacy/consent", summary="记录顾客同意勾选（隐私政策与手机号采集分开留痕，spec 05 §9）")
+@router.post("/consent", summary="记录顾客同意勾选（隐私政策与手机号采集分开留痕，spec 05 §9）")
 async def record_consent(
     body: ConsentIn, principal: Annotated[Principal, Depends(require_perm("privacy:handle"))]
 ) -> dict:
@@ -56,7 +56,7 @@ async def record_consent(
         raise HTTPException(400, str(exc)) from exc
 
 
-@router.post("/privacy/requests", summary="门店代顾客发起权利请求")
+@router.post("/requests", summary="门店代顾客发起权利请求")
 async def create_request(
     body: PrivacyRequestIn, principal: Annotated[Principal, Depends(require_perm("privacy:handle"))]
 ) -> dict:
@@ -82,7 +82,7 @@ async def create_request(
     }
 
 
-@router.get("/privacy/requests/{request_id}", summary="查询请求状态与结果摘要")
+@router.get("/requests/{request_id}", summary="查询请求状态与结果摘要")
 async def get_request(
     request_id: int, principal: Annotated[Principal, Depends(require_perm("privacy:handle"))]
 ) -> dict:
@@ -101,7 +101,7 @@ async def get_request(
     }
 
 
-@router.post("/privacy/requests/{request_id}/fulfill", summary="执行请求（query/correct/delete/withdraw）")
+@router.post("/requests/{request_id}/fulfill", summary="执行请求（query/correct/delete/withdraw）")
 async def fulfill_request(
     request_id: int,
     body: FulfillIn | None = None,
@@ -119,7 +119,7 @@ async def fulfill_request(
     return {"id": req.id, "status": req.status, "fulfillment": req.fulfillment}
 
 
-@router.post("/privacy/requests/{request_id}/reject", summary="拒绝请求（须法定理由）")
+@router.post("/requests/{request_id}/reject", summary="拒绝请求（须法定理由）")
 async def reject_request(
     request_id: int,
     body: RejectIn,

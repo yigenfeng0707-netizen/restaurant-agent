@@ -1,17 +1,32 @@
-"""管理后台认证（spec 05 §6.2）：密码 + TOTP 双因素。"""
+"""管理后台认证（spec 05 §6.2）：密码 + TOTP 双因素 + 短期会话。
+
+E1-01 硬化：
+- 账号 + IP 双维度登录限流；
+- 禁用账号/不存在账号统一 401；首登强制改密；
+- TOTP 绑定 + 一次性恢复码（只存哈希）；
+- 短期 access + refresh jti 轮换/重放撤销/登出撤销/密码变更撤销。
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+import hashlib
+from datetime import UTC, datetime, timedelta
+
+from fastapi import APIRouter, HTTPException, Request, status
+from sqlalchemy import delete, select, update
 
 from app.api.deps import CurrentPrincipal
+from app.config import get_settings
 from app.core.logging import get_logger
 from app.core.redis import get_redis
 from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
+    generate_recovery_codes,
     generate_totp_secret,
+    hash_recovery_code,
+    new_jti,
     provisioning_uri,
     verify_password,
     verify_totp,
@@ -20,103 +35,502 @@ from app.service.audit_svc import write_audit
 
 logger = get_logger("app.api.admin.auth")
 router = APIRouter(prefix="/admin/auth", tags=["admin-auth"])
+settings = get_settings()
 
-LOGIN_FAIL_LIMIT = 5
-LOCK_TTL_SEC = 900  # 连续 5 次失败锁定 15 分钟
+BIND_SECRET_TTL_SEC = 600
+CHALLENGE_TTL_MIN = 5
+INVALID_LOGIN_MSG = "账号或密码错误"
+# 账号不存在时也走一次 PBKDF2，避免响应时间泄露账号是否存在。
+DUMMY_PASSWORD_HASH = (
+    "pbkdf2$200000$srfyqON7ovZ/8/n2W6iVeA==$qmqrxdxF75OYnn8NGkypQE6ExTCE0kdzYV0JSnFbzlk="
+)
 
 
-@router.post("/login", summary="登录（密码校验后返回 2fa_required 或令牌）")
-async def login(body: dict) -> dict:
-    phone_mac = body.get("phone_mac") or ""
-    password = body.get("password") or ""
-    totp_code = body.get("totp")
-    redis = get_redis()
+def _hash_key(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
 
-    fails = int(await redis.get(f"ra:login:fails:{phone_mac}") or 0)
-    if fails >= LOGIN_FAIL_LIMIT:
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "连续登录失败过多，已锁定 15 分钟")
 
-    from sqlalchemy import select
+def _account_fail_key(phone_mac: str) -> str:
+    return f"ra:login:fails:{_hash_key(phone_mac.strip().lower())}"
 
+
+def _ip_fail_key(ip: str) -> str:
+    return f"ra:login:ip_fails:{_hash_key(ip)}"
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+async def _get_fail(redis, key: str) -> int:  # type: ignore[no-untyped-def]
+    return int(await redis.get(key) or 0)
+
+
+async def _record_fail(redis, *keys: str) -> None:  # type: ignore[no-untyped-def]
+    for key in keys:
+        await redis.incr(key)
+        await redis.expire(key, settings.login_lock_seconds)
+
+
+async def _clear_fails(redis, phone_mac: str, ip: str) -> None:  # type: ignore[no-untyped-def]
+    await redis.delete(_account_fail_key(phone_mac), _ip_fail_key(ip))
+
+
+async def _locked(redis, phone_mac: str, ip: str) -> bool:  # type: ignore[no-untyped-def]
+    return (
+        await _get_fail(redis, _account_fail_key(phone_mac)) >= settings.login_max_fails_per_account
+        or await _get_fail(redis, _ip_fail_key(ip)) >= settings.login_max_fails_per_ip
+    )
+
+
+def _claims_for_user(user) -> dict:  # type: ignore[no-untyped-def]
+    return {
+        "tenant_id": user.tenant_id,
+        "role": "tenant_admin" if user.user_type == "admin" else "tenant_staff",
+        "scope": "admin",
+        "tv": int(getattr(user, "token_version", 1) or 1),
+    }
+
+
+async def _fetch_user(user_id: int):  # type: ignore[no-untyped-def]
     from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
     from app.models.tenant import User
 
-    async with AsyncSessionFactory() as session:
-        row = await session.execute(select(User).where(User.phone_mac == phone_mac))
-        user = row.scalar_one_or_none()
-    if user is None or not verify_password(password, user.password_hash):
-        await redis.incr(f"ra:login:fails:{phone_mac}")
-        await redis.expire(f"ra:login:fails:{phone_mac}", LOCK_TTL_SEC)
-        await write_audit(action="auth.login_fail", resource="user", detail={"phone_mac": phone_mac})
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号或密码错误")
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            return await session.get(User, user_id)
 
-    # TOTP：已绑定须校验；未绑定时首次登录返回 challenge token 绑定
+
+async def _verify_second_factor(user, totp_code: str, recovery_code: str) -> bool:  # type: ignore[no-untyped-def]
+    """校验 TOTP 或一次性恢复码；恢复码消费后立即落库。"""
+    if totp_code and user.totp_secret_enc:
+        try:
+            if verify_totp(_decrypt_totp(user.totp_secret_enc), str(totp_code).strip()):
+                return True
+        except Exception:
+            logger.warning("TOTP 校验异常", user_id=user.id)
+
+    if not recovery_code:
+        return False
+
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.tenant import UserRecoveryCode
+
+    code_hash = hash_recovery_code(recovery_code)
+    now = datetime.now(UTC)
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            row = await session.scalar(
+                select(UserRecoveryCode).where(
+                    UserRecoveryCode.user_id == user.id,
+                    UserRecoveryCode.code_hash == code_hash,
+                    UserRecoveryCode.used_at.is_(None),
+                )
+            )
+            if row is None:
+                return False
+            row.used_at = now
+            await session.commit()
+    await write_audit(
+        action="auth.recovery_used",
+        resource="user",
+        actor_id=user.id,
+        actor_type="user",
+        tenant_id=user.tenant_id,
+        resource_id=user.id,
+    )
+    return True
+
+
+async def _issue_tokens(user) -> dict:  # type: ignore[no-untyped-def]
+    """签发 access + refresh，并落库 refresh jti（轮换/撤销依据）。"""
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.tenant import AuthRefreshToken, User
+
+    claims = _claims_for_user(user)
+    access = create_access_token(str(user.id), claims=claims)
+    refresh_jti = new_jti()
+    refresh = create_refresh_token(str(user.id), claims={**claims, "jti": refresh_jti})
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(days=settings.refresh_token_expire_days)
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            db_user = await session.get(User, user.id)
+            if db_user is None or db_user.status != "active":
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号不可用")
+            db_user.last_login_at = now
+            session.add(
+                AuthRefreshToken(
+                    jti=refresh_jti,
+                    user_id=user.id,
+                    tenant_id=user.tenant_id,
+                    expires_at=expires_at,
+                )
+            )
+            await session.commit()
+    return {
+        "access_token": access,
+        "refresh_token": refresh,
+        "token_type": "bearer",
+        "expires_in": settings.access_token_expire_minutes * 60,
+        "refresh_expires_in": settings.refresh_token_expire_days * 86400,
+    }
+
+
+async def _audit_login(
+    action: str,
+    *,
+    user_id: int | None = None,
+    tenant_id: int | None = None,
+    reason: str | None = None,
+) -> None:
+    detail = {"reason": reason} if reason else None
+    await write_audit(
+        action=action,
+        resource="user",
+        actor_id=user_id,
+        actor_type="user" if user_id else "system",
+        tenant_id=tenant_id,
+        resource_id=user_id,
+        detail=detail,
+    )
+
+
+@router.post("/login", summary="登录（密码 / 2FA challenge + 动态码或恢复码）")
+async def login(body: dict, request: Request) -> dict:
+    redis = get_redis()
+    ip = _client_ip(request)
+
+    # 第二步：使用 2FA 登录 challenge（无需重复提交密码）
+    challenge = str(body.get("challenge") or "")
+    if challenge:
+        return await _login_with_challenge(body, challenge, redis, ip)
+
+    phone_mac = str(body.get("phone_mac") or "").strip()
+    password = str(body.get("password") or "")
+    totp_code = str(body.get("totp") or "").strip()
+    recovery_code = str(body.get("recovery_code") or "").strip()
+
+    if await _locked(redis, phone_mac, ip):
+        await _audit_login("auth.login_locked", reason="locked")
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "连续登录失败过多，请稍后再试")
+
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.tenant import User
+
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            user = (
+                await session.scalars(
+                    select(User).where(User.phone_mac == phone_mac).order_by(User.id).limit(1)
+                )
+            ).first()
+
+    password_ok = verify_password(
+        password, user.password_hash if user is not None else DUMMY_PASSWORD_HASH
+    )
+    if not phone_mac or user is None or not password_ok:
+        await _record_fail(redis, _account_fail_key(phone_mac), _ip_fail_key(ip))
+        await _audit_login("auth.login_fail", reason="bad_credentials")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, INVALID_LOGIN_MSG)
+
+    if user.status != "active":
+        await _record_fail(redis, _account_fail_key(phone_mac), _ip_fail_key(ip))
+        await _audit_login(
+            "auth.login_fail", user_id=user.id, tenant_id=user.tenant_id, reason="disabled"
+        )
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号不可用")
+
+    # 首登强制改密：在 TOTP 绑定/登录之前完成，避免弱初始口令进入业务。
+    if getattr(user, "must_change_password", False):
+        pwd_challenge = create_access_token(
+            f"pwd:{user.id}",
+            claims={"scope": "pwd_change", "purpose": "password_change"},
+            expires_minutes=10,
+        )
+        return {"status": "password_change_required", "challenge": pwd_challenge}
+
     if user.totp_enabled:
-        if not totp_code:
-            challenge = create_access_token(f"2fa:{user.id}", claims={"scope": "2fa"}, expires_minutes=5)
-            return {"status": "2fa_required", "challenge": challenge}
-        if not user.totp_secret_enc or not verify_totp(_decrypt_totp(user.totp_secret_enc), totp_code):
-            fail_key = f"ra:login:fails:{phone_mac}"
-            await redis.incr(fail_key)
-            await redis.expire(fail_key, LOCK_TTL_SEC)  # 评审 P1：补 TTL，防永久锁死无解锁路径
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "动态码错误")
+        if not totp_code and not recovery_code:
+            login_challenge = create_access_token(
+                f"2fa:{user.id}",
+                claims={"scope": "2fa_login", "purpose": "login"},
+                expires_minutes=CHALLENGE_TTL_MIN,
+            )
+            return {"status": "2fa_required", "challenge": login_challenge}
+        if not await _verify_second_factor(user, totp_code, recovery_code):
+            await _record_fail(redis, _account_fail_key(phone_mac), _ip_fail_key(ip))
+            await _audit_login(
+                "auth.login_fail", user_id=user.id, tenant_id=user.tenant_id, reason="2fa_failed"
+            )
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "动态码或恢复码错误")
     else:
-        # 首次登录：生成 secret 暂存 Redis（10 分钟），返回绑定 URI + challenge；
-        # 用户在 /admin/auth/2fa/bind 提交动态码确认后正式启用（评审债务：绑定流程闭环）
         secret = generate_totp_secret()
-        await redis.set(f"ra:2fa:bind:{user.id}", secret, ex=600)
-        challenge = create_access_token(f"2fa:{user.id}", claims={"scope": "2fa"}, expires_minutes=10)
+        await redis.set(f"ra:2fa:bind:{user.id}", secret, ex=BIND_SECRET_TTL_SEC)
+        bind_challenge = create_access_token(
+            f"2fa:{user.id}",
+            claims={"scope": "2fa", "purpose": "bind"},
+            expires_minutes=10,
+        )
+        uri = provisioning_uri(secret, phone_mac)
         return {
             "status": "bind_totp_required",
-            "challenge": challenge,
+            "challenge": bind_challenge,
             "totp_secret": secret,
-            "provisioning_uri": provisioning_uri(secret, phone_mac),
+            "provisioning_uri": uri,
+            "otpauth_uri": uri,
         }
 
-    await redis.delete(f"ra:login:fails:{phone_mac}")
-    claims = {"tenant_id": user.tenant_id, "role": "tenant_admin" if user.user_type == "admin" else "tenant_staff", "scope": "admin"}
-    access = create_access_token(str(user.id), claims=claims)
-    refresh = create_refresh_token(str(user.id), claims=claims)
-    await write_audit(
-        action="auth.login", resource="user", actor_id=user.id, actor_type="user",
-        tenant_id=user.tenant_id, resource_id=user.id,
-    )
-    return {"access_token": access, "refresh_token": refresh, "expires_in": 7200}
+    await _clear_fails(redis, phone_mac, ip)
+    tokens = await _issue_tokens(user)
+    await _audit_login("auth.login", user_id=user.id, tenant_id=user.tenant_id)
+    return tokens
 
 
-def _decrypt_totp(cipher: str) -> str:
+async def _login_with_challenge(body: dict, challenge: str, redis, ip: str) -> dict:  # type: ignore[no-untyped-def]
+    try:
+        claims = decode_token(challenge, expected_type="access")
+    except Exception:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "登录会话无效或已过期") from None
+    if claims.get("scope") != "2fa_login" or not str(claims.get("sub", "")).startswith("2fa:"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "challenge 用途不符")
+    user_id = int(str(claims["sub"]).split(":", 1)[1])
+    user = await _fetch_user(user_id)
+    if user is None or user.status != "active":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号不可用")
+
+    phone_mac = user.phone_mac or ""
+    if await _locked(redis, phone_mac, ip):
+        await _audit_login("auth.login_locked", user_id=user.id, tenant_id=user.tenant_id, reason="locked")
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "连续登录失败过多，请稍后再试")
+
+    totp_code = str(body.get("totp") or "").strip()
+    recovery_code = str(body.get("recovery_code") or "").strip()
+    if not totp_code and not recovery_code:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "请输入动态码或恢复码")
+    if not await _verify_second_factor(user, totp_code, recovery_code):
+        await _record_fail(redis, _account_fail_key(phone_mac), _ip_fail_key(ip))
+        await _audit_login(
+            "auth.login_fail", user_id=user.id, tenant_id=user.tenant_id, reason="2fa_failed"
+        )
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "动态码或恢复码错误")
+
+    await _clear_fails(redis, phone_mac, ip)
+    tokens = await _issue_tokens(user)
+    await _audit_login("auth.login", user_id=user.id, tenant_id=user.tenant_id)
+    return tokens
+
+
+def _decrypt_totp(cipher: bytes | str) -> str:
     from app.core.crypto import decrypt_field
 
     return decrypt_field(cipher)
 
 
-@router.post("/refresh", summary="刷新令牌")
+@router.post("/refresh", summary="刷新令牌（轮换 + 重放撤销）")
 async def refresh(body: dict) -> dict:
-    token = body.get("refresh_token", "")
+    token = str(body.get("refresh_token") or "")
     try:
-        # 评审 P1：仅接受 type=refresh（access token 不可在 refresh 端点无限续期）
         claims = decode_token(token, expected_type="refresh")
     except Exception:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "refresh token 无效") from None
-    access = create_access_token(claims["sub"], claims={k: v for k, v in claims.items() if k in ("tenant_id", "role", "scope")})
-    return {"access_token": access, "expires_in": 7200}
+
+    jti = str(claims.get("jti") or "")
+    sub = str(claims.get("sub") or "")
+    if not jti or not sub.isdigit():
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "refresh token 无效")
+
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.tenant import AuthRefreshToken, User
+
+    user_id = int(sub)
+    now = datetime.now(UTC)
+    replay = False
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            user = await session.get(User, user_id)
+            if user is None or user.status != "active":
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号不可用")
+            row = await session.get(AuthRefreshToken, jti)
+            if row is None or row.user_id != user.id:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "refresh token 无效")
+            if row.expires_at <= now:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "refresh token 已过期")
+            tenant_id, actor_id = user.tenant_id, user.id
+            if row.revoked_at is not None:
+                # 旧 refresh 重放：撤销该账号全部活跃 refresh，强制重新登录。
+                replay = True
+                await session.execute(
+                    update(AuthRefreshToken)
+                    .where(
+                        AuthRefreshToken.user_id == user.id,
+                        AuthRefreshToken.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=now)
+                )
+                await session.commit()
+            elif int(claims.get("tv") or 0) != int(user.token_version or 1):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "refresh token 已失效")
+            else:
+                rotated_jti = new_jti()
+                row.revoked_at = now
+                row.replaced_by = rotated_jti
+                session.add(
+                    AuthRefreshToken(
+                        jti=rotated_jti,
+                        user_id=user.id,
+                        tenant_id=user.tenant_id,
+                        expires_at=now + timedelta(days=settings.refresh_token_expire_days),
+                    )
+                )
+                await session.commit()
+                claim_payload = _claims_for_user(user)
+                access = create_access_token(str(user.id), claims=claim_payload)
+                new_refresh = create_refresh_token(
+                    str(user.id), claims={**claim_payload, "jti": rotated_jti}
+                )
+
+    if replay:
+        await write_audit(
+            action="auth.refresh_replay",
+            resource="user",
+            actor_id=user_id,
+            actor_type="user",
+            tenant_id=tenant_id,
+            resource_id=user_id,
+            detail={"reason": "refresh_replay"},
+        )
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "refresh token 已失效，请重新登录")
+
+    await write_audit(
+        action="auth.refresh",
+        resource="user",
+        actor_id=actor_id,
+        actor_type="user",
+        tenant_id=tenant_id,
+        resource_id=actor_id,
+    )
+    return {
+        "access_token": access,
+        "refresh_token": new_refresh,
+        "token_type": "bearer",
+        "expires_in": settings.access_token_expire_minutes * 60,
+        "refresh_expires_in": settings.refresh_token_expire_days * 86400,
+    }
+
+
+@router.post("/logout", summary="登出（撤销当前及全部会话）")
+async def logout(principal: CurrentPrincipal, body: dict | None = None) -> dict:
+    """撤销 refresh 并递增 token_version，使该账号已签发 access 立即失效。"""
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.tenant import AuthRefreshToken, User
+
+    now = datetime.now(UTC)
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            user = await session.get(User, principal.user_id)
+            if user is not None:
+                user.token_version = int(user.token_version or 1) + 1
+                await session.execute(
+                    update(AuthRefreshToken)
+                    .where(
+                        AuthRefreshToken.user_id == user.id,
+                        AuthRefreshToken.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=now)
+                )
+                await session.commit()
+    await write_audit(
+        action="auth.logout",
+        resource="user",
+        actor_id=principal.user_id,
+        actor_type="user",
+        tenant_id=principal.tenant_id,
+        resource_id=principal.user_id,
+    )
+    return {"status": "logged_out"}
+
+
+@router.post("/password/change", summary="首登/主动修改密码（challenge 校验）")
+async def change_password(body: dict) -> dict:
+    challenge = str(body.get("challenge") or "")
+    new_password = str(body.get("new_password") or body.get("password") or "")
+    if not challenge or not new_password:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "challenge 与新密码必填")
+    try:
+        claims = decode_token(challenge, expected_type="access")
+    except Exception:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "改密会话无效或已过期") from None
+    if claims.get("scope") != "pwd_change" or not str(claims.get("sub", "")).startswith("pwd:"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "challenge 用途不符")
+    if len(new_password) < settings.password_min_length:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"新密码长度至少 {settings.password_min_length} 位"
+        )
+
+    user_id = int(str(claims["sub"]).split(":", 1)[1])
+    from app.core.security import hash_password
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.tenant import AuthRefreshToken, User
+
+    now = datetime.now(UTC)
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            user = await session.get(User, user_id)
+            if user is None or user.status != "active":
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号不可用")
+            if verify_password(new_password, user.password_hash):
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "新密码不得与旧密码相同")
+            user.password_hash = hash_password(new_password)
+            user.must_change_password = False
+            user.token_version = int(user.token_version or 1) + 1
+            await session.execute(
+                update(AuthRefreshToken)
+                .where(
+                    AuthRefreshToken.user_id == user.id,
+                    AuthRefreshToken.revoked_at.is_(None),
+                )
+                .values(revoked_at=now)
+            )
+            tenant_id = user.tenant_id
+            await session.commit()
+
+    await write_audit(
+        action="auth.password_change",
+        resource="user",
+        actor_id=user_id,
+        actor_type="user",
+        tenant_id=tenant_id,
+        resource_id=user_id,
+    )
+    return {"status": "password_changed"}
 
 
 @router.get("/me", summary="当前账号信息")
 async def me(principal: CurrentPrincipal) -> dict:
-    return {"user_id": principal.user_id, "tenant_id": principal.tenant_id, "role": principal.role}
+    return {
+        "user_id": principal.user_id,
+        "tenant_id": principal.tenant_id,
+        "role": principal.role,
+        "name": principal.name,
+        "phone_mac": principal.phone_mac,
+    }
 
 
-@router.post("/2fa/bind", summary="2FA 绑定确认（challenge + 动态码校验通过后正式启用）")
+@router.post("/2fa/bind", summary="2FA 绑定确认（challenge + 动态码；返回一次性恢复码）")
 async def bind_2fa(body: dict) -> dict:
-    """评审债务闭环：login 返回的 challenge（scope=2fa）+ 用户提交的动态码 →
-    校验通过后加密落库 totp_secret 并置 totp_enabled=True，绑定才算生效。
-    secret 仅从 Redis 暂存区取（login 时写入、10 分钟过期），请求体不携带 secret。"""
-    from sqlalchemy import select
-
+    """校验 challenge 与动态码；加密落库 TOTP secret，并生成一次性恢复码。"""
     from app.core.crypto import encrypt_field
     from app.db.session import AsyncSessionFactory
-    from app.models.tenant import User
+    from app.db.tenant import without_tenant_filter
+    from app.models.tenant import User, UserRecoveryCode
 
     challenge = body.get("challenge", "")
     totp_code = str(body.get("totp") or "")
@@ -139,18 +553,38 @@ async def bind_2fa(body: dict) -> dict:
     if not verify_totp(secret, totp_code):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "动态码错误，请确认已按 URI 配置后重试")
 
-    async with AsyncSessionFactory() as session:
-        row = await session.execute(select(User).where(User.id == user_id))
-        user = row.scalar_one_or_none()
-        if user is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "账号不存在")
-        user.totp_secret_enc = encrypt_field(secret)
-        user.totp_enabled = True
-        await session.commit()
-        tenant_id = user.tenant_id
+    recovery_codes = generate_recovery_codes()
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            user = await session.get(User, user_id)
+            if user is None or user.status != "active":
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "账号不存在")
+            if user.totp_enabled:
+                raise HTTPException(status.HTTP_409_CONFLICT, "2FA 已绑定，请直接登录")
+            user.totp_secret_enc = encrypt_field(secret)
+            user.totp_enabled = True
+            await session.execute(
+                delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user_id)
+            )
+            for code in recovery_codes:
+                session.add(
+                    UserRecoveryCode(
+                        user_id=user_id,
+                        tenant_id=user.tenant_id,
+                        code_hash=hash_recovery_code(code),
+                    )
+                )
+            tenant_id = user.tenant_id
+            await session.commit()
+
     await redis.delete(bind_key)
     await write_audit(
-        action="auth.2fa_bind", resource="user", actor_id=user_id, actor_type="user",
-        tenant_id=tenant_id, resource_id=user_id,
+        action="auth.2fa_bind",
+        resource="user",
+        actor_id=user_id,
+        actor_type="user",
+        tenant_id=tenant_id,
+        resource_id=user_id,
     )
-    return {"status": "bound"}
+    # 明文恢复码仅此一次返回；服务端只保存哈希。
+    return {"status": "bound", "recovery_codes": recovery_codes}

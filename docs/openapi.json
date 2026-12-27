@@ -102,17 +102,45 @@
         "tags": [
           "ops"
         ],
-        "summary": "指标 JSON（云监控拨测抓取）",
+        "summary": "指标 JSON（仅平台角色/监控抓取）",
         "operationId": "metrics_api_v1_ops_metrics_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
                   "type": "object",
+                  "additionalProperties": true,
                   "title": "Response Metrics Api V1 Ops Metrics Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -125,7 +153,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "开启灰度（发布流水线调用）",
+        "summary": "开启灰度（发布流水线调用，仅平台角色）",
         "operationId": "gray_on_api_v1_ops_gray_on_post",
         "parameters": [
           {
@@ -176,7 +204,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "关闭灰度（全量）",
+        "summary": "关闭灰度（全量，仅平台角色）",
         "operationId": "gray_off_api_v1_ops_gray_off_post",
         "parameters": [
           {
@@ -227,17 +255,45 @@
         "tags": [
           "ops"
         ],
-        "summary": "熔断状态查看（LLM 降级链）",
+        "summary": "熔断状态查看（LLM 降级链，仅平台角色）",
         "operationId": "circuits_api_v1_ops_circuits_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
                   "type": "object",
+                  "additionalProperties": true,
                   "title": "Response Circuits Api V1 Ops Circuits Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -250,7 +306,7 @@
         "tags": [
           "ops"
         ],
-        "summary": "复位熔断（指定 model 或全量）",
+        "summary": "复位熔断（指定 model 或全量，仅平台角色）",
         "operationId": "circuits_reset_api_v1_ops_circuits_reset_post",
         "parameters": [
           {
@@ -538,7 +594,7 @@
         "tags": [
           "admin-auth"
         ],
-        "summary": "登录（密码校验后返回 2fa_required 或令牌）",
+        "summary": "登录（密码 / 2FA challenge + 动态码或恢复码）",
         "operationId": "login_api_v1_admin_auth_login_post",
         "requestBody": {
           "content": {
@@ -583,7 +639,7 @@
         "tags": [
           "admin-auth"
         ],
-        "summary": "刷新令牌",
+        "summary": "刷新令牌（轮换 + 重放撤销）",
         "operationId": "refresh_api_v1_admin_auth_refresh_post",
         "requestBody": {
           "content": {
@@ -606,6 +662,121 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response Refresh Api V1 Admin Auth Refresh Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/auth/logout": {
+      "post": {
+        "tags": [
+          "admin-auth"
+        ],
+        "summary": "登出（撤销当前及全部会话）",
+        "description": "撤销 refresh 并递增 token_version，使该账号已签发 access 立即失效。",
+        "operationId": "logout_api_v1_admin_auth_logout_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Logout Api V1 Admin Auth Logout Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/auth/password/change": {
+      "post": {
+        "tags": [
+          "admin-auth"
+        ],
+        "summary": "首登/主动修改密码（challenge 校验）",
+        "operationId": "change_password_api_v1_admin_auth_password_change_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Change Password Api V1 Admin Auth Password Change Post"
                 }
               }
             }
@@ -679,8 +850,8 @@
         "tags": [
           "admin-auth"
         ],
-        "summary": "2FA 绑定确认（challenge + 动态码校验通过后正式启用）",
-        "description": "评审债务闭环：login 返回的 challenge（scope=2fa）+ 用户提交的动态码 →\n校验通过后加密落库 totp_secret 并置 totp_enabled=True，绑定才算生效。\nsecret 仅从 Redis 暂存区取（login 时写入、10 分钟过期），请求体不携带 secret。",
+        "summary": "2FA 绑定确认（challenge + 动态码；返回一次性恢复码）",
+        "description": "校验 challenge 与动态码；加密落库 TOTP secret，并生成一次性恢复码。",
         "operationId": "bind_2fa_api_v1_admin_auth_2fa_bind_post",
         "requestBody": {
           "content": {
@@ -725,7 +896,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "租户列表（平台视角）",
+        "summary": "租户列表（平台看全部；租户仅看自己）",
         "operationId": "tenants_api_v1_admin_tenants_get",
         "parameters": [
           {
@@ -774,7 +945,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "创建租户（商户）",
+        "summary": "创建租户（商户，仅平台角色）",
         "operationId": "create_api_v1_admin_tenants_post",
         "parameters": [
           {
@@ -1313,13 +1484,74 @@
         }
       }
     },
-    "/api/v1/privacy/privacy/requests": {
+    "/api/v1/privacy/consent": {
+      "post": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "记录顾客同意勾选（隐私政策与手机号采集分开留痕，spec 05 §9）",
+        "operationId": "record_consent_api_v1_privacy_consent_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Record Consent Api V1 Privacy Consent Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/privacy/requests": {
       "post": {
         "tags": [
           "privacy"
         ],
         "summary": "门店代顾客发起权利请求",
-        "operationId": "create_request_api_v1_privacy_privacy_requests_post",
+        "operationId": "create_request_api_v1_privacy_requests_post",
         "parameters": [
           {
             "name": "authorization",
@@ -1356,7 +1588,7 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": true,
-                  "title": "Response Create Request Api V1 Privacy Privacy Requests Post"
+                  "title": "Response Create Request Api V1 Privacy Requests Post"
                 }
               }
             }
@@ -1374,13 +1606,13 @@
         }
       }
     },
-    "/api/v1/privacy/privacy/requests/{request_id}": {
+    "/api/v1/privacy/requests/{request_id}": {
       "get": {
         "tags": [
           "privacy"
         ],
         "summary": "查询请求状态与结果摘要",
-        "operationId": "get_request_api_v1_privacy_privacy_requests__request_id__get",
+        "operationId": "get_request_api_v1_privacy_requests__request_id__get",
         "parameters": [
           {
             "name": "request_id",
@@ -1416,7 +1648,7 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": true,
-                  "title": "Response Get Request Api V1 Privacy Privacy Requests  Request Id  Get"
+                  "title": "Response Get Request Api V1 Privacy Requests  Request Id  Get"
                 }
               }
             }
@@ -1434,13 +1666,13 @@
         }
       }
     },
-    "/api/v1/privacy/privacy/requests/{request_id}/fulfill": {
+    "/api/v1/privacy/requests/{request_id}/fulfill": {
       "post": {
         "tags": [
           "privacy"
         ],
         "summary": "执行请求（query/correct/delete/withdraw）",
-        "operationId": "fulfill_request_api_v1_privacy_privacy_requests__request_id__fulfill_post",
+        "operationId": "fulfill_request_api_v1_privacy_requests__request_id__fulfill_post",
         "parameters": [
           {
             "name": "request_id",
@@ -1493,7 +1725,7 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": true,
-                  "title": "Response Fulfill Request Api V1 Privacy Privacy Requests  Request Id  Fulfill Post"
+                  "title": "Response Fulfill Request Api V1 Privacy Requests  Request Id  Fulfill Post"
                 }
               }
             }
@@ -1511,13 +1743,13 @@
         }
       }
     },
-    "/api/v1/privacy/privacy/requests/{request_id}/reject": {
+    "/api/v1/privacy/requests/{request_id}/reject": {
       "post": {
         "tags": [
           "privacy"
         ],
         "summary": "拒绝请求（须法定理由）",
-        "operationId": "reject_request_api_v1_privacy_privacy_requests__request_id__reject_post",
+        "operationId": "reject_request_api_v1_privacy_requests__request_id__reject_post",
         "parameters": [
           {
             "name": "request_id",
@@ -1563,7 +1795,7 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": true,
-                  "title": "Response Reject Request Api V1 Privacy Privacy Requests  Request Id  Reject Post"
+                  "title": "Response Reject Request Api V1 Privacy Requests  Request Id  Reject Post"
                 }
               }
             }
@@ -2918,17 +3150,14 @@
     "/": {
       "get": {
         "summary": "根路径",
+        "description": "API/健康检查返回 JSON；浏览器（Accept 含 text/html）直接进入管理后台入口。",
         "operationId": "root__get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Root  Get"
-                }
+                "schema": {}
               }
             }
           }
@@ -2938,6 +3167,56 @@
   },
   "components": {
     "schemas": {
+      "ConsentIn": {
+        "properties": {
+          "store_id": {
+            "type": "integer",
+            "title": "Store Id",
+            "description": "顾客归属门店"
+          },
+          "customer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Id",
+            "description": "顾客 ID（与 phone_hmac 二选一）"
+          },
+          "phone_hmac": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Hmac",
+            "description": "顾客手机号 HMAC（禁止明文）"
+          },
+          "privacy_policy": {
+            "type": "boolean",
+            "title": "Privacy Policy",
+            "description": "隐私政策同意勾选",
+            "default": false
+          },
+          "phone_collection": {
+            "type": "boolean",
+            "title": "Phone Collection",
+            "description": "手机号采集独立同意勾选",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "store_id"
+        ],
+        "title": "ConsentIn"
+      },
       "FulfillIn": {
         "properties": {
           "fields": {

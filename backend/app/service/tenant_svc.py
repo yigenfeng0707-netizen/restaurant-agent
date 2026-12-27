@@ -11,29 +11,35 @@ from app.service.quota_svc import PLAN_QUOTA
 
 
 async def create_tenant(name: str, plan: str = "basic", contact_name: str | None = None) -> Tenant:
-    async with AsyncSessionFactory() as session:
-        tenant = Tenant(
-            name=name,
-            plan_type=plan,
-            status="active",
-            quota_tokens_month=PLAN_QUOTA.get(plan, PLAN_QUOTA["basic"]),
-            max_stores={"basic": 1, "standard": 5, "pro": 20}.get(plan, 1),
-            contact_name=contact_name,
-        )
-        session.add(tenant)
-        await session.commit()
-        await session.refresh(tenant)
-        await write_audit(
-            action="data.update", resource="tenant", actor_type="system",
-            tenant_id=tenant.id, resource_id=tenant.id, detail={"plan": plan},
-        )
-        return tenant
+    from app.db.tenant import without_tenant_filter
+
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            tenant = Tenant(
+                name=name,
+                plan_type=plan,
+                status="active",
+                quota_tokens_month=PLAN_QUOTA.get(plan, PLAN_QUOTA["basic"]),
+                max_stores={"basic": 1, "standard": 5, "pro": 20}.get(plan, 1),
+                contact_name=contact_name,
+            )
+            session.add(tenant)
+            await session.commit()
+            await session.refresh(tenant)
+    await write_audit(
+        action="data.update", resource="tenant", actor_type="system",
+        tenant_id=tenant.id, resource_id=tenant.id, detail={"plan": plan},
+    )
+    return tenant
 
 
 async def get_tenant(tenant_id: int) -> Tenant | None:
-    async with AsyncSessionFactory() as session:
-        row = await session.execute(select(Tenant).where(Tenant.id == tenant_id))
-        return row.scalar_one_or_none()
+    from app.db.tenant import without_tenant_filter
+
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            row = await session.execute(select(Tenant).where(Tenant.id == tenant_id))
+            return row.scalar_one_or_none()
 
 
 async def register_store(
@@ -63,6 +69,9 @@ async def get_store(tenant_id: int, store_id: int) -> Store | None:
 
 
 async def find_admin_by_phone(phone_mac: str) -> User | None:
-    async with AsyncSessionFactory() as session:
-        row = await session.execute(select(User).where(User.phone_mac == phone_mac))
-        return row.scalar_one_or_none()
+    from app.db.tenant import without_tenant_filter
+
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            row = await session.execute(select(User).where(User.phone_mac == phone_mac))
+            return row.scalar_one_or_none()

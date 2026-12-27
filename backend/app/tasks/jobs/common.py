@@ -24,19 +24,26 @@ logger = get_logger("app.tasks.jobs")
 async def iter_active_stores() -> AsyncIterator[tuple[Tenant, Store]]:
     """遍历活跃租户下的营业门店，逐租户注入租户上下文。
 
-    跨租户查询在无上下文时执行（不过滤）；进入门店循环前设置该租户上下文。
+    调度入口是受控系统操作：跨租户枚举须显式声明 bypass，随后按租户切换上下文。
     会话在迭代期间保持打开，调用方在循环体内完成自己的读写会话。
     """
-    async with AsyncSessionFactory() as session:
-        tenants = (await session.scalars(select(Tenant).where(Tenant.status == "active"))).all()
-        for tenant in tenants:
-            set_tenant_context(TenantContext(tenant_id=tenant.id, role="owner"))
-            stores = (
-                await session.scalars(select(Store).where(Store.status.in_(("open", "temp_close"))))
-            ).all()
-            for store in stores:
-                yield tenant, store
-    set_tenant_context(None)
+    from app.db.tenant import without_tenant_filter
+
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            tenants = (await session.scalars(select(Tenant).where(Tenant.status == "active"))).all()
+            snapshot = []
+            for tenant in tenants:
+                stores = (
+                    await session.scalars(select(Store).where(Store.tenant_id == tenant.id, Store.status.in_(("open", "temp_close"))))
+                ).all()
+                snapshot.extend((tenant, store) for store in stores)
+    try:
+        for tenant, store in snapshot:
+            set_tenant_context(TenantContext(tenant_id=tenant.id, store_id=store.id, role="owner"))
+            yield tenant, store
+    finally:
+        set_tenant_context(None)
 
 
 async def list_active_stores() -> list[tuple[Tenant, Store]]:

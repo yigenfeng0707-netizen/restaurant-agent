@@ -50,14 +50,26 @@ th{color:var(--muted);font-weight:500}
 <div id="login">
   <h1>餐饮小门店智能体</h1>
   <div class="sub">管理后台 · 账号密码登录</div>
-  <label>登录名（phone_mac）</label><input id="lg-user" value="admin" autocomplete="username">
-  <label>密码</label><input id="lg-pass" type="password" value="admin123" autocomplete="current-password">
-  <div id="lg-totp-wrap" style="display:none"><label>2FA 动态码（TOTP）</label><input id="lg-totp" inputmode="numeric" placeholder="6 位动态码"></div>
+  <label>登录名（phone_mac）</label><input id="lg-user" autocomplete="username" placeholder="请输入登录名">
+  <label>密码</label><input id="lg-pass" type="password" autocomplete="current-password" placeholder="请输入密码">
+  <div id="lg-totp-wrap" style="display:none">
+    <label>2FA 动态码（TOTP）</label><input id="lg-totp" inputmode="numeric" placeholder="6 位动态码">
+    <label>或使用一次性恢复码</label><input id="lg-recovery-code" placeholder="恢复码（可选）">
+  </div>
   <div id="lg-bind" style="display:none">
     <div class="msg ok" style="display:block">首次登录需绑定 2FA：请将下方密钥添加到验证器 App（如 Google Authenticator），再输入动态码完成绑定。</div>
     <label>密钥（Base32）</label><input id="lg-secret" readonly>
     <label>动态码</label><input id="lg-bind-code" inputmode="numeric" placeholder="6 位动态码">
     <button id="lg-bind-btn" style="width:100%;margin-top:12px" class="ghost">确认绑定</button>
+  </div>
+  <div id="lg-recovery" style="display:none">
+    <div class="msg ok" style="display:block">请立即保存以下一次性恢复码（仅显示一次，每码仅可使用一次）：</div>
+    <pre id="lg-recovery-codes" style="white-space:pre-wrap;font-size:12px;margin:0"></pre>
+  </div>
+  <div id="lg-pwd" style="display:none">
+    <div class="msg ok" style="display:block">首次登录需修改初始密码（至少 12 位）。</div>
+    <label>新密码</label><input id="lg-newpass" type="password" autocomplete="new-password" placeholder="至少 12 位">
+    <button id="lg-pwd-btn" style="width:100%;margin-top:12px" class="ghost">确认修改</button>
   </div>
   <div id="lg-msg" class="msg"></div>
   <button id="lg-btn" style="width:100%;margin-top:16px">登 录</button>
@@ -98,26 +110,49 @@ function msg(sel, text, ok = false) { const el = $(sel); el.className = "msg " +
 
 /* ---------- 登录 ---------- */
 let PENDING_BIND = null;  // {challenge, secret}
+let PENDING_2FA = null;   // 2fa 登录 challenge
+let PENDING_PWD = null;   // 首登改密 challenge
 $("#lg-btn").onclick = async () => {
-  const body = {phone_mac: $("#lg-user").value.trim(), password: $("#lg-pass").value};
-  const totp = $("#lg-totp").value.trim();
-  if (totp) body.totp = totp;
   try {
+    if (PENDING_2FA) {
+      // 第二步：仅提交 challenge + 动态码/恢复码（服务端不重复校验密码）
+      const step = {challenge: PENDING_2FA};
+      const totp = $("#lg-totp").value.trim();
+      const recovery = $("#lg-recovery-code").value.trim();
+      if (totp) step.totp = totp;
+      if (recovery) step.recovery_code = recovery;
+      const r = await fetch(API + "/auth/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(step)});
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "登录失败");
+      if (!d.access_token) throw new Error("响应缺少令牌");
+      PENDING_2FA = null;
+      sessionStorage.setItem("ra_token", d.access_token);
+      TOKEN = d.access_token;
+      enter();
+      return;
+    }
+    const body = {phone_mac: $("#lg-user").value.trim(), password: $("#lg-pass").value};
     const r = await fetch(API + "/auth/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "登录失败");
+    if (d.status === "password_change_required") {
+      PENDING_PWD = d.challenge;
+      $("#lg-pwd").style.display = "block";
+      msg("#lg-msg", "请先修改初始密码", true);
+      return;
+    }
     if (d.status === "bind_totp_required") {
       // 首次登录：展示密钥 → 输入动态码绑定
       PENDING_BIND = {challenge: d.challenge, secret: d.totp_secret};
       $("#lg-secret").value = d.totp_secret;
       $("#lg-bind").style.display = "block";
-      msg("#lg-msg", "", true);
+      msg("#lg-msg", "请按密钥完成 2FA 绑定", true);
       return;
     }
     if (d.status === "2fa_required") {
-      sessionStorage.setItem("ra_challenge", d.challenge);
+      PENDING_2FA = d.challenge;
       $("#lg-totp-wrap").style.display = "block";
-      msg("#lg-msg", "该账号已启用 2FA，请输入动态码", true);
+      msg("#lg-msg", "该账号已启用 2FA，请输入动态码或恢复码", true);
       return;
     }
     if (!d.access_token) throw new Error("响应缺少令牌");
@@ -126,20 +161,42 @@ $("#lg-btn").onclick = async () => {
     enter();
   } catch (e) { msg("#lg-msg", e.message); }
 };
+$("#lg-pwd-btn").onclick = async () => {
+  try {
+    const r = await fetch(API + "/auth/password/change", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({challenge: PENDING_PWD, new_password: $("#lg-newpass").value})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "修改失败");
+    PENDING_PWD = null;
+    $("#lg-pwd").style.display = "none";
+    $("#lg-newpass").value = "";
+    $("#lg-pass").value = "";
+    msg("#lg-msg", "密码已修改，请用新密码登录", true);
+  } catch (e) { msg("#lg-msg", e.message); }
+};
 $("#lg-bind-btn").onclick = async () => {
   try {
     const r = await fetch(API + "/auth/2fa/bind", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({challenge: PENDING_BIND.challenge, totp: $("#lg-bind-code").value.trim()})});
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "绑定失败");
-    msg("#lg-msg", "2FA 绑定成功，请输入动态码重新登录", true);
+    // 恢复码仅此次返回，必须由用户自行保存
+    $("#lg-recovery-codes").textContent = (d.recovery_codes || []).join("\n");
+    $("#lg-recovery").style.display = "block";
     $("#lg-bind").style.display = "none";
     $("#lg-totp-wrap").style.display = "block";
     PENDING_BIND = null;
+    $("#lg-pass").value = "";
+    msg("#lg-msg", "2FA 绑定成功，请保存恢复码后用新密码登录", true);
   } catch (e) { msg("#lg-msg", e.message); }
 };
 $("#lg-pass").addEventListener("keydown", e => { if (e.key === "Enter") $("#lg-btn").click(); });
-$("#logout").onclick = () => { sessionStorage.clear(); TOKEN = ""; showLogin(); };
+$("#logout").onclick = async () => {
+  try {
+    await fetch(API + "/auth/logout", {method: "POST", headers: TOKEN ? {Authorization: "Bearer " + TOKEN} : {}});
+  } catch (e) { /* 网络异常不阻断本地退出 */ }
+  sessionStorage.clear(); TOKEN = ""; showLogin();
+};
 
 function showLogin() { $("#login").style.display = "block"; $("#app").style.display = "none"; }
 async function enter() {
@@ -181,7 +238,7 @@ async function pgTenant() {
       msg("#t-msg", "已创建租户 ID " + d.tenant_id, true); load(); } catch (e) { msg("#t-msg", e.message); }
   };
   $("#s-create").onclick = async () => {
-    try { const d = await api(`/tenants/${$("#s-tenant").value}/stores`, {method: "POST", body: JSON.stringify({name: $("#s-name").value.trim())});
+    try { const d = await api(`/tenants/${$("#s-tenant").value}/stores`, {method: "POST", body: JSON.stringify({name: $("#s-name").value.trim()})});
       msg("#s-msg", `已注册门店 ID ${d.store_id}；适配步骤：${d.adapt_steps.join(" → ")}`, true); loadStores(); } catch (e) { msg("#s-msg", e.message); }
   };
   const loadStores = async () => {

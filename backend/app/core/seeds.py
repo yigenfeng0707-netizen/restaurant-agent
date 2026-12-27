@@ -9,6 +9,7 @@ from __future__ import annotations
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.db.session import AsyncSessionFactory
+from app.db.tenant import without_tenant_filter
 from app.llm.gateway.router import DEFAULT_ROUTES
 from app.models.ai import GuardrailRule, IntentRule, LlmRoute
 from app.models.kb import Script
@@ -106,31 +107,62 @@ async def seed_scripts(session, tenant_id: int = 1, store_id: int = 1) -> None: 
         )
 
 
-async def seed_admin_user(session) -> None:
-    """种子平台管理员（dev/staging 演示账密 admin/admin123；生产须改密并启用 2FA）。"""
+async def bootstrap_admin_user(session) -> bool:
+    """一次性创建初始管理员（仅显式 CLI 调用，run() 不自动创建）。
+
+    需 RA_BOOTSTRAP_ADMIN=true 且 RA_BOOTSTRAP_ADMIN_PASSWORD(>=12位) 由部署任务注入；
+    新账号 must_change_password=True，首次登录必须改密后才能绑定 2FA。
+    """
+    import os
+
     from app.core.security import hash_password
     from app.models.tenant import User
 
-    existing = await session.execute(pg_insert(User).values(
-        tenant_id=1, user_type="admin", name="平台管理员",
-        phone_mac="admin", password_hash=hash_password("admin123"),
-    ).on_conflict_do_nothing())
+    if os.getenv("RA_BOOTSTRAP_ADMIN", "false").lower() != "true":
+        return False
+    password = os.getenv("RA_BOOTSTRAP_ADMIN_PASSWORD")
+    if not password or len(password) < 12:
+        print("[bootstrap] 跳过：需设置 RA_BOOTSTRAP_ADMIN_PASSWORD(>=12位)")
+        return False
+
+    phone_mac = os.getenv("RA_BOOTSTRAP_ADMIN_PHONE", "admin")
+    tenant_id = int(os.getenv("RA_BOOTSTRAP_ADMIN_TENANT_ID", "1"))
+    with without_tenant_filter():
+        existing = await session.execute(
+            pg_insert(User)
+            .values(
+                tenant_id=tenant_id,
+                user_type="admin",
+                name="平台管理员",
+                phone_mac=phone_mac,
+                password_hash=hash_password(password),
+                status="active",
+                must_change_password=True,
+                token_version=1,
+            )
+            .on_conflict_do_nothing()
+        )
     if existing.rowcount:
-        print("[seed] 已创建演示管理员 admin/admin123")
+        print("[bootstrap] 已创建初始管理员（口令来自环境变量；首次登录强制改密）")
+        return True
+    print("[bootstrap] 管理员已存在，未改动")
+    return False
 
 
-async def run() -> None:
+async def run(*, bootstrap_admin: bool = False) -> None:
     async with AsyncSessionFactory() as session:
         await seed_llm_routes(session)
         await seed_intent_rules(session)
         await seed_guardrail_rules(session)
         await seed_scripts(session)
-        await seed_admin_user(session)
+        if bootstrap_admin:
+            await bootstrap_admin_user(session)
         await session.commit()
-        print("[seed] 种子数据完成（路由 7 / 护栏 6 / 意图 7 / 话术 4 / 管理员 1）")
+        print("[seed] 种子数据完成（路由 7 / 护栏 6 / 意图 7 / 话术 4；管理员不自动创建）")
 
 
 if __name__ == "__main__":
     import asyncio
+    import sys
 
-    asyncio.run(run())
+    asyncio.run(run(bootstrap_admin="--bootstrap-admin" in sys.argv))

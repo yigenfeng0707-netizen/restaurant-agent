@@ -265,3 +265,38 @@
   cryptography 46.0.7（CVE-2026-26007）；starlette/cryptography 已知 HIGH 依
   `.trivyignore` 基线接受（修复版与 fastapi 0.116 生态不兼容，待上游兼容后升级移除），CI 最终全绿
 - ⬜ 生产侧：DBA 落地账号矩阵、首次季度演练在生产备份执行、Registry 镜像 CVE 覆盖
+
+## P13 认证/权限/审计硬化（E1 批次）🚧
+
+- ✅ E1-01 认证会话硬化（迁移 202612270100）：
+  - users 新增 `must_change_password` / `token_version`；新表 `auth_refresh_tokens`（jti 主键 +
+    轮换/重放/登出撤销）、`user_recovery_codes`（仅存 SHA-256 哈希）
+  - access 有效期 120min → 15min、refresh 30d → 7d；access 携带 `tv`，每次请求比对 DB
+    `token_version`，登出/改密后旧 access 立即失效（deps.get_current_principal）
+  - refresh 轮换：旧 jti 标记 revoked + replaced_by；旧 refresh 重放 → 撤销该账号全部活跃
+    refresh 并写 `auth.refresh_replay` 审计
+  - 首登强制改密：`must_change_password` → `password_change_required` + scope=pwd_change
+    challenge（10 分钟），改密校验长度（默认 ≥12）与原密码不同，成功后递增 token_version
+  - 2FA：绑定成功一次性返回 10 个恢复码（服务端只存哈希，用后置 used_at），登录支持
+    `totp` 或 `recovery_code`；未绑定账号先改密再绑定
+  - 登录限流双维度：账号 5 次 / IP 20 次（900s 窗口，配置项 login_max_fails_per_account /
+    login_max_fails_per_ip / login_lock_seconds），超限 429 并写 `auth.login_locked`
+  - 种子管理员改为显式 CLI：`python -m app.core.seeds --bootstrap-admin`
+    （需 RA_BOOTSTRAP_ADMIN=true + RA_BOOTSTRAP_ADMIN_PASSWORD≥12 位），不再内置 admin123
+  - 管理后台登录页适配：首登改密面板、恢复码展示与恢复码登录、退出调用 /auth/logout
+- ✅ E1-02 权限域隔离：平台角色权限统一 `platform:*`；tenant_admin 权限收敛为租户域；
+  /ops/metrics、/ops/circuits、灰度与熔断复位仅平台角色（写审计）；租户列表按角色裁剪
+  （平台看全部、租户仅看自己）；新增 require_platform_perm / require_any_perm /
+  ensure_tenant_scope；平台令牌不注入租户上下文
+- ✅ E1-04 审计链修复：独立会话写入改为真正提交；`pg_advisory_xact_lock` 串行化链尾；
+  created_at 纳入哈希；`verify_chain` 全链重算（断链定位 audit_id）；detail 白名单补 9 键
+- ✅ 租户门禁收紧：无上下文的 dirty/delete 直接 TenantScopeError；显式
+  `without_tenant_filter()` 供调度/迁移/平台全局查询；调度枚举按租户过滤门店并快照后迭代
+- ✅ 用例：新增 tests/unit/test_auth_hardening.py（7 例：首登改密、恢复码单次、refresh 轮换/
+  重放、登出即时失效、账号锁定、平台/租户权限域、challenge 不可访问资源）+
+  tests/unit/test_audit_chain.py（2 例：独立提交与白名单、篡改检出）；全量 247 passed（覆盖 56%）
+- ✅ 顺带修复：privacy 路由前缀重复（`/privacy/privacy/*` → spec 05 §9 的 `/privacy/*`）；
+  管理后台 index.html 门店注册行 JS 语法错误（整页脚本此前无法解析）；登录失败补齐等时
+  PBKDF2（未知账号也校验 dummy hash，消除账号枚举时序侧信道）
+- ✅ 迁移双库重放：main + test 均升至 202612270100；openapi 重导出（48 路径 / 55 操作）
+- ⬜ 生产侧：平台角色账号初始化（platform_ops/platform_founder）与首登改密演练

@@ -7,6 +7,9 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
+
 from sqlalchemy import event, inspection
 from sqlalchemy.orm import Session, with_loader_criteria
 
@@ -15,10 +18,21 @@ from app.db.mixins import TenantScopedMixin
 
 # 迁移/巡检专用：绕过的租户门禁键
 SKIP = "skip_tenant_filter"
+_skip_filter: ContextVar[bool] = ContextVar("skip_tenant_filter_flag", default=False)
 
 
 class TenantScopeError(RuntimeError):
     """租户上下文缺失或跨租户访问。"""
+
+
+@contextmanager
+def without_tenant_filter():
+    """显式跨租户系统操作（迁移/调度入口/平台全局查询）。必须配合审计。"""
+    token: Token[bool] = _skip_filter.set(True)
+    try:
+        yield
+    finally:
+        _skip_filter.reset(token)
 
 
 def _current_tenant_id() -> int | None:
@@ -62,11 +76,11 @@ def _scoped_mapped_classes() -> list[type]:
 def _tenant_filter(execute_state) -> None:  # type: ignore[no-untyped-def]
     if not execute_state.is_select:
         return
-    if execute_state.execution_options.get(SKIP):
+    if execute_state.execution_options.get(SKIP) or _skip_filter.get():
         return
     tid = _current_tenant_id()
     if tid is None:
-        return  # 系统级任务（worker 定时任务按租户逐个设置上下文）
+        return  # 系统级只读任务允许跨租户扫描；写/更新/删除仍由 before_flush fail-closed
     options = [
         with_loader_criteria(cls, lambda cls: cls.tenant_id == tid)
         for cls in _scoped_mapped_classes()
@@ -78,6 +92,9 @@ def _tenant_filter(execute_state) -> None:  # type: ignore[no-untyped-def]
 @event.listens_for(Session, "before_flush")
 def _tenant_fill(session, flush_context, instances) -> None:  # type: ignore[no-untyped-def]
     tid = _current_tenant_id()
+    skip = _skip_filter.get()
+    if skip:
+        return
     for obj in list(session.new):
         if isinstance(obj, TenantScopedMixin):
             if obj.tenant_id is None:
@@ -85,10 +102,21 @@ def _tenant_fill(session, flush_context, instances) -> None:  # type: ignore[no-
                     raise TenantScopeError(f"写入 {obj.__class__.__name__} 缺少租户上下文")
                 obj.tenant_id = tid
             elif tid is not None and obj.tenant_id != tid:
-                raise TenantScopeError(f"跨租户写入: {obj.__class__.__name__}#{obj.id}")
+                raise TenantScopeError(f"跨租户写入: {obj.__class__.__name__}#{getattr(obj, 'id', None)}")
+            # 显式提供 tenant_id 的写入（如受控服务/迁移/测试）允许；
+            # 没有显式 tenant_id 且无上下文必须失败，更新/删除始终要求上下文。
     for obj in list(session.dirty):
-        if isinstance(obj, TenantScopedMixin) and tid is not None and obj.tenant_id != tid:
-            raise TenantScopeError(f"跨租户改写: {obj.__class__.__name__}#{obj.id}")
+        if isinstance(obj, TenantScopedMixin):
+            if tid is None:
+                raise TenantScopeError(f"更新 {obj.__class__.__name__} 缺少租户上下文")
+            if obj.tenant_id != tid:
+                raise TenantScopeError(f"跨租户改写: {obj.__class__.__name__}#{obj.id}")
+    for obj in list(session.deleted):
+        if isinstance(obj, TenantScopedMixin):
+            if tid is None:
+                raise TenantScopeError(f"删除 {obj.__class__.__name__} 缺少租户上下文")
+            if obj.tenant_id != tid:
+                raise TenantScopeError(f"跨租户删除: {obj.__class__.__name__}#{obj.id}")
 
 
 def attach_tenant(ctx: TenantContext | None) -> None:

@@ -6,7 +6,9 @@ import base64
 import hashlib
 import hmac
 import os
+import secrets
 import time
+import uuid
 
 import jwt
 import pyotp
@@ -18,20 +20,55 @@ settings = get_settings()
 # ---- JWT ----
 
 ALGORITHM = settings.jwt_algorithm
+RECOVERY_CODE_COUNT = 10
+
+
+def new_jti() -> str:
+    return uuid.uuid4().hex
 
 
 def create_access_token(subject: str, claims: dict | None = None, expires_minutes: int | None = None) -> str:
     expire = int(time.time()) + (expires_minutes or settings.access_token_expire_minutes) * 60
-    payload = {"sub": subject, "exp": expire, "iat": int(time.time()), "type": "access"}
+    payload = {
+        "sub": subject,
+        "exp": expire,
+        "iat": int(time.time()),
+        "type": "access",
+        "jti": new_jti(),
+        "tv": 1,
+    }
     payload.update(claims or {})
     return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
 
 
 def create_refresh_token(subject: str, claims: dict | None = None) -> str:
     expire = int(time.time()) + settings.refresh_token_expire_days * 86400
-    payload = {"sub": subject, "exp": expire, "iat": int(time.time()), "type": "refresh"}
+    payload = {
+        "sub": subject,
+        "exp": expire,
+        "iat": int(time.time()),
+        "type": "refresh",
+        "jti": new_jti(),
+        "tv": 1,
+    }
     payload.update(claims or {})
     return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
+
+
+# ---- 一次性恢复码（E1-01） ----
+
+def generate_recovery_codes(count: int = RECOVERY_CODE_COUNT) -> list[str]:
+    """返回明文恢复码（仅展示一次）；每码 10 位 URL-safe 随机串。"""
+    return [secrets.token_urlsafe(8) for _ in range(count)]
+
+
+def hash_recovery_code(code: str) -> str:
+    normalized = "".join((code or "").strip().split())
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def normalize_recovery_code(code: str) -> str:
+    return "".join((code or "").strip().split())
 
 
 def decode_token(token: str, expected_type: str | None = None) -> dict:

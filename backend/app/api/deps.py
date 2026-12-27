@@ -1,4 +1,8 @@
-"""API 依赖注入：认证、租户上下文、权限。"""
+"""API 依赖注入：认证、租户上下文、权限。
+
+E1-02：平台角色与租户角色权限域隔离；平台能力使用 `platform:*` 权限。
+E1-01：每次请求校验账号状态与 token_version；禁用/登出/改密后旧 access 立即失效。
+"""
 
 from __future__ import annotations
 
@@ -12,14 +16,47 @@ from app.core.security import decode_token
 from app.core.tenant import TenantContext, set_tenant_context
 from app.db.session import get_db
 
+PLATFORM_ROLES = frozenset({"platform_founder", "platform_ops", "platform_cs"})
+
 PERMISSIONS = {
     "platform_founder": {"*"},
-    "platform_ops": {"tenant:read", "tenant:write", "quota:write", "report:read"},
-    "platform_cs": {"ticket:read", "session:read"},
-    "tenant_admin": {"tenant:read", "tenant:write", "kb:write", "script:write", "export:apply",
-                     "export:approve", "audit:read", "privacy:handle", "forecast:write"},
+    "platform_ops": {
+        "platform:tenant:read",
+        "platform:tenant:write",
+        "platform:quota:read",
+        "platform:quota:write",
+        "platform:report:read",
+        "platform:ops:read",
+        "platform:ops:write",
+        "platform:billing:write",
+        "platform:ticket:read",
+        "platform:session:read",
+        "platform:audit:read",
+    },
+    "platform_cs": {"platform:ticket:read", "platform:session:read"},
+    "tenant_admin": {
+        "tenant:read",
+        "tenant:write",
+        "kb:read",
+        "kb:write",
+        "script:read",
+        "script:write",
+        "export:apply",
+        "export:approve",
+        "audit:read",
+        "privacy:handle",
+        "forecast:write",
+        "report:read",
+        "quota:read",
+        "billing:write",
+        "ticket:read",
+        "session:read",
+    },
     "tenant_staff": {"ticket:read", "session:read", "kb:read"},
 }
+
+MINIAPP_PERMS = frozenset({"tenant:read", "session:read", "ticket:read", "kb:read", "forecast:write"})
+SENSITIVE_TOKEN_SCOPES = frozenset({"2fa", "2fa_login", "pwd_change"})
 
 
 class Principal:
@@ -33,16 +70,22 @@ class Principal:
         self.role = claims.get("role", "tenant_staff")
         self.scope = claims.get("scope", "admin")
         self.perms = PERMISSIONS.get(self.role, set())
+        self.name = claims.get("name")
+        self.phone_mac = claims.get("phone_mac")
+
+    @property
+    def is_platform(self) -> bool:
+        return self.role in PLATFORM_ROLES and self.scope == "admin"
 
     def has(self, perm: str) -> bool:
         # scope 命名空间隔离：
-        # - 2FA challenge 是一次性绑定/登录中间态，绝不可当作访问令牌
+        # - 2FA/改密 challenge 是一次性中间态，绝不可当作访问令牌
         # - miniapp 令牌是设备级（sub=mini:xxx），权限与 role 无关：只允许门店端
         #   只读类接口 + 备货反馈，禁访管理接口
-        if self.scope == "2fa":
+        if self.scope == "2fa" or self.scope in SENSITIVE_TOKEN_SCOPES:
             return False
         if self.scope == "tenant_miniapp":
-            return perm in ("tenant:read", "session:read", "ticket:read", "kb:read", "forecast:write")
+            return perm in MINIAPP_PERMS
         return "*" in self.perms or perm in self.perms
 
     def to_tenant_context(self) -> TenantContext | None:
@@ -59,16 +102,38 @@ async def get_current_principal(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "缺少认证令牌")
     token = authorization.split(" ", 1)[1]
     try:
-        claims = decode_token(token, expected_type="access")  # 评审 P1：refresh 不可当 access 用
+        claims = decode_token(token, expected_type="access")
     except jwt.PyJWTError:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "认证令牌无效或已过期") from None
-    if claims.get("scope") == "2fa":
-        # 2FA challenge 仅用于 /admin/auth/2fa/bind，不可作为任何资源访问令牌
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "该令牌仅限双因素绑定使用")
+    scope = claims.get("scope")
+    if scope in SENSITIVE_TOKEN_SCOPES:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "该令牌仅限认证中间步骤使用")
+
+    claims = dict(claims)
+    # 账号状态与 token_version 每次请求校验（禁用/登出/改密后立即失效）。
+    if scope != "tenant_miniapp":
+        sub = str(claims.get("sub") or "")
+        if not sub.isdigit() or int(sub) <= 0:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "认证令牌无效")
+        from app.db.session import AsyncSessionFactory
+        from app.db.tenant import without_tenant_filter
+        from app.models.tenant import User
+
+        with without_tenant_filter():
+            async with AsyncSessionFactory() as session:
+                user = await session.get(User, int(sub))
+        if user is None or user.status != "active":
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号不可用")
+        if int(claims.get("tv") or 0) != int(user.token_version or 1):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "认证令牌已失效，请重新登录")
+        claims["name"] = user.name
+        claims["phone_mac"] = user.phone_mac
+
     principal = Principal(claims)
     request.state.principal = principal
     # 建立租户上下文（租户级接口用；webhook/ops 自行设置）
-    if principal.tenant_id is not None:
+    set_tenant_context(None)
+    if principal.tenant_id is not None and not principal.is_platform:
         set_tenant_context(principal.to_tenant_context())
     return principal
 
@@ -80,6 +145,38 @@ def require_perm(perm: str):
         return principal
 
     return _checker
+
+
+def require_any_perm(*perms: str):
+    async def _checker(principal: Principal = Depends(get_current_principal)) -> Principal:
+        if not any(principal.has(perm) for perm in perms):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"缺少权限 {' / '.join(perms)}")
+        return principal
+
+    return _checker
+
+
+def require_platform_perm(perm: str):
+    async def _checker(principal: Principal = Depends(get_current_principal)) -> Principal:
+        if not principal.is_platform or not principal.has(perm):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "仅平台角色可执行该操作")
+        return principal
+
+    return _checker
+
+
+def ensure_tenant_scope(principal: Principal, tenant_id: int) -> None:
+    """租户角色仅可操作自身租户；平台角色可跨租户（平台操作应写审计）。"""
+    if principal.is_platform:
+        return
+    if principal.tenant_id is None or int(principal.tenant_id) != int(tenant_id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "无权操作其他租户")
+
+
+def require_tenant_id(principal: Principal) -> int:
+    if principal.is_platform or principal.tenant_id is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "该接口仅限租户账号")
+    return int(principal.tenant_id)
 
 
 async def get_current_tenant_id(principal: Principal = Depends(get_current_principal)) -> int:
