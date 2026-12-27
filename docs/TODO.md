@@ -301,9 +301,11 @@
 - ✅ 魔搭演示可用性修复：演示空间容器入口改 `--bootstrap-admin` 引导管理员（seeds 不再内置账密）；
   管理后台会话改 httpOnly Cookie（`ra_access`）——魔搭 ms.show WAF 会拦截所有 Bearer 头，
   故前端不再发送 Authorization，鉴权端点同时接受 Cookie / Bearer
-- ✅ 线上 E2E（ms.show，浏览器头 + Cookie）：首登改密 → 旧口令 401 → 绑定 2FA（10 恢复码）→
-  2FA 登录 → /me → refresh 轮换 → 旧 refresh 重放撤销 → 登出后 access 立即 401 →
-  旧重复前缀 404 / `/privacy/consent` 401 / `/ops/metrics` 401，15/15 通过
-  （注：api-inference 域由网关独占 Authorization，应用 Bearer 会被网关截获，仅适合健康检查）
+- ✅ 线上 E2E（ms.show，浏览器头 + httpOnly Cookie）：首登改密 → 旧口令 401 → 绑定 2FA
+  （10 恢复码）→ 2FA 登录 → /me → refresh 轮换 → 旧 refresh 重放撤销 → 登出后 access 立即
+  401 → 旧重复前缀 404 / `/privacy/consent` 401 / `/ops/metrics` 401，**15/15 通过**
+  - 关键发现：ms.show 网关会拦截客户端 Bearer，并给转发请求注入自己的 Authorization，
+    故鉴权改为多候选（Authorization → X-Access-Token → Cookie）逐个验签，只接受合法令牌
+  - 注：api-inference 域由网关独占 Authorization，应用 Bearer 被网关截获，仅适合健康检查
 - ✅ 迁移双库重放：main + test 均升至 202612270100；openapi 重导出（48 路径 / 55 操作）
 - ⬜ 生产侧：平台角色账号初始化（platform_ops/platform_founder）与首登改密演练

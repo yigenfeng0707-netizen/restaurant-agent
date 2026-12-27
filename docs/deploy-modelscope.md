@@ -98,10 +98,12 @@ curl -X PUT -H "Authorization: Bearer $MS_TOKEN" \
 API 触发重建（或页面点击），二者缺一不可。
 
 另：ms.show 直连域名的 WAF 会拦截**所有携带 `Authorization` 头的请求**
-（Code 10010101007「当前接口不支持通过SDK Token直接访问」）。因此管理后台**不使用 Bearer**：
-登录/刷新同时下发 httpOnly 会话 Cookie `ra_access`（SameSite=Lax，Path=/），
-前端 `fetch` 同源自带 Cookie；脚本/API 客户端仍可用 `Authorization: Bearer <access>`。
-（`GET /api/v1/admin/auth/me` 等鉴权端点两者都接受。）
+（Code 10010101007「当前接口不支持通过SDK Token直接访问」）；同时该域名网关会给
+转发请求**注入自己的 Authorization 头**。因此：
+- 管理后台**不使用 Bearer**：登录/刷新下发 httpOnly 会话 Cookie `ra_access`
+  （SameSite=Lax，Path=/），前端 `fetch` 同源自带 Cookie；
+- 鉴权依赖按 `Authorization` → `X-Access-Token` → Cookie **逐个尝试**，只接受签名校验
+  通过的令牌（脚本/API 客户端仍可用 `Authorization: Bearer <access>`）。
 
 ## 故障排查
 
