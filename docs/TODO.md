@@ -298,5 +298,12 @@
 - ✅ 顺带修复：privacy 路由前缀重复（`/privacy/privacy/*` → spec 05 §9 的 `/privacy/*`）；
   管理后台 index.html 门店注册行 JS 语法错误（整页脚本此前无法解析）；登录失败补齐等时
   PBKDF2（未知账号也校验 dummy hash，消除账号枚举时序侧信道）
+- ✅ 魔搭演示可用性修复：演示空间容器入口改 `--bootstrap-admin` 引导管理员（seeds 不再内置账密）；
+  管理后台会话改 httpOnly Cookie（`ra_access`）——魔搭 ms.show WAF 会拦截所有 Bearer 头，
+  故前端不再发送 Authorization，鉴权端点同时接受 Cookie / Bearer
+- ✅ 线上 E2E（ms.show，浏览器头 + Cookie）：首登改密 → 旧口令 401 → 绑定 2FA（10 恢复码）→
+  2FA 登录 → /me → refresh 轮换 → 旧 refresh 重放撤销 → 登出后 access 立即 401 →
+  旧重复前缀 404 / `/privacy/consent` 401 / `/ops/metrics` 401，15/15 通过
+  （注：api-inference 域由网关独占 Authorization，应用 Bearer 会被网关截获，仅适合健康检查）
 - ✅ 迁移双库重放：main + test 均升至 202612270100；openapi 重导出（48 路径 / 55 操作）
 - ⬜ 生产侧：平台角色账号初始化（platform_ops/platform_founder）与首登改密演练

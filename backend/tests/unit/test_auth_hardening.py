@@ -119,6 +119,8 @@ async def test_totp_bind_and_recovery_code_single_use(anon_client, db_session, t
         json={"challenge": challenge, "recovery_code": recovery_codes[0]},
     )
     assert used.status_code == 200 and used.json()["access_token"]
+    # 登录同时下发 httpOnly 会话 Cookie（管理后台用，规避 WAF 对 Bearer 头的拦截）
+    assert "ra_access" in used.cookies
 
     reused = await anon_client.post(
         "/api/v1/admin/auth/login",
@@ -237,6 +239,23 @@ async def test_platform_and_tenant_permission_domains(anon_client, db_session, t
     assert own.status_code == 200 and own.json()["total"] == 1
     all_tenants = await anon_client.get("/api/v1/admin/tenants", headers=platform_headers)
     assert all_tenants.status_code == 200 and all_tenants.json()["total"] == 2
+
+
+@pytest.mark.unit
+async def test_cookie_session_can_access_resources(anon_client, db_session, tenants):  # type: ignore[no-untyped-def]
+    user = await _make_user(db_session, tenants)
+    token = create_access_token(
+        str(user.id),
+        claims={"tenant_id": user.tenant_id, "role": "tenant_admin", "scope": "admin", "tv": 1},
+    )
+    anon_client.cookies.set("ra_access", token)
+    ok = await anon_client.get("/api/v1/admin/auth/me")
+    assert ok.status_code == 200 and ok.json()["user_id"] == user.id
+
+    # 登出下发清 Cookie，且旧 Cookie（即使仍被客户端保留）因 token_version 递增而失效
+    out = await anon_client.post("/api/v1/admin/auth/logout")
+    assert out.status_code == 200 and "ra_access" in out.headers.get("set-cookie", "")
+    assert (await anon_client.get("/api/v1/admin/auth/me")).status_code == 401
 
 
 @pytest.mark.unit

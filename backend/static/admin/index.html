@@ -93,13 +93,11 @@ th{color:var(--muted);font-weight:500}
 
 <script>
 const API = "/api/v1/admin";
-let TOKEN = sessionStorage.getItem("ra_token") || "";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 async function api(path, opts = {}) {
   const headers = {"Content-Type": "application/json", ...(opts.headers || {})};
-  if (TOKEN) headers.Authorization = "Bearer " + TOKEN;
   const resp = await fetch(API + path, {...opts, headers});
   if (resp.status === 401) { showLogin(); throw new Error("登录已过期"); }
   const data = await resp.json();
@@ -126,8 +124,6 @@ $("#lg-btn").onclick = async () => {
       if (!r.ok) throw new Error(d.detail || "登录失败");
       if (!d.access_token) throw new Error("响应缺少令牌");
       PENDING_2FA = null;
-      sessionStorage.setItem("ra_token", d.access_token);
-      TOKEN = d.access_token;
       enter();
       return;
     }
@@ -156,8 +152,6 @@ $("#lg-btn").onclick = async () => {
       return;
     }
     if (!d.access_token) throw new Error("响应缺少令牌");
-    sessionStorage.setItem("ra_token", d.access_token);
-    TOKEN = d.access_token;
     enter();
   } catch (e) { msg("#lg-msg", e.message); }
 };
@@ -193,9 +187,9 @@ $("#lg-bind-btn").onclick = async () => {
 $("#lg-pass").addEventListener("keydown", e => { if (e.key === "Enter") $("#lg-btn").click(); });
 $("#logout").onclick = async () => {
   try {
-    await fetch(API + "/auth/logout", {method: "POST", headers: TOKEN ? {Authorization: "Bearer " + TOKEN} : {}});
+    await fetch(API + "/auth/logout", {method: "POST"});
   } catch (e) { /* 网络异常不阻断本地退出 */ }
-  sessionStorage.clear(); TOKEN = ""; showLogin();
+  showLogin();
 };
 
 function showLogin() { $("#login").style.display = "block"; $("#app").style.display = "none"; }
@@ -384,7 +378,9 @@ async function pgGray() {
 }
 
 /* 启动 */
-if (TOKEN) enter(); else showLogin();
+(async () => {
+  try { await api("/auth/me"); enter(); } catch { showLogin(); }
+})();
 </script>
 </body>
 </html>

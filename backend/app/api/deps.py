@@ -57,6 +57,8 @@ PERMISSIONS = {
 
 MINIAPP_PERMS = frozenset({"tenant:read", "session:read", "ticket:read", "kb:read", "forecast:write"})
 SENSITIVE_TOKEN_SCOPES = frozenset({"2fa", "2fa_login", "pwd_change"})
+# 管理后台会话 Cookie（httpOnly；魔搭 ms.show 的 WAF 会拦截所有 Bearer 头）
+ACCESS_COOKIE_NAME = "ra_access"
 
 
 class Principal:
@@ -98,9 +100,13 @@ async def get_current_principal(
     request: Request,
     authorization: Annotated[str | None, Header()] = None,
 ) -> Principal:
-    if authorization is None or not authorization.startswith("Bearer "):
+    # 优先 Authorization（API/脚本）；浏览器管理后台走 httpOnly Cookie（WAF 会拦 Bearer）。
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1]
+    else:
+        token = request.cookies.get(ACCESS_COOKIE_NAME, "")
+    if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "缺少认证令牌")
-    token = authorization.split(" ", 1)[1]
     try:
         claims = decode_token(token, expected_type="access")
     except jwt.PyJWTError:

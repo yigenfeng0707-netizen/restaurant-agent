@@ -12,10 +12,10 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import delete, select, update
 
-from app.api.deps import CurrentPrincipal
+from app.api.deps import ACCESS_COOKIE_NAME, CurrentPrincipal
 from app.config import get_settings
 from app.core.logging import get_logger
 from app.core.redis import get_redis
@@ -60,6 +60,19 @@ def _ip_fail_key(ip: str) -> str:
 
 def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
+
+
+def _set_session_cookie(response: Response, access_token: str) -> None:
+    """管理后台会话 Cookie：httpOnly + SameSite=Lax（魔搭 WAF 会拦截 Bearer 头）。"""
+    response.set_cookie(
+        ACCESS_COOKIE_NAME,
+        access_token,
+        max_age=settings.access_token_expire_minutes * 60,
+        httponly=True,
+        samesite="lax",
+        path="/",
+        secure=settings.is_prod,
+    )
 
 
 async def _get_fail(redis, key: str) -> int:  # type: ignore[no-untyped-def]
@@ -200,14 +213,14 @@ async def _audit_login(
 
 
 @router.post("/login", summary="登录（密码 / 2FA challenge + 动态码或恢复码）")
-async def login(body: dict, request: Request) -> dict:
+async def login(body: dict, request: Request, response: Response) -> dict:
     redis = get_redis()
     ip = _client_ip(request)
 
     # 第二步：使用 2FA 登录 challenge（无需重复提交密码）
     challenge = str(body.get("challenge") or "")
     if challenge:
-        return await _login_with_challenge(body, challenge, redis, ip)
+        return await _login_with_challenge(body, challenge, redis, ip, response)
 
     phone_mac = str(body.get("phone_mac") or "").strip()
     password = str(body.get("password") or "")
@@ -287,11 +300,12 @@ async def login(body: dict, request: Request) -> dict:
 
     await _clear_fails(redis, phone_mac, ip)
     tokens = await _issue_tokens(user)
+    _set_session_cookie(response, tokens["access_token"])
     await _audit_login("auth.login", user_id=user.id, tenant_id=user.tenant_id)
     return tokens
 
 
-async def _login_with_challenge(body: dict, challenge: str, redis, ip: str) -> dict:  # type: ignore[no-untyped-def]
+async def _login_with_challenge(body: dict, challenge: str, redis, ip: str, response: Response) -> dict:  # type: ignore[no-untyped-def]
     try:
         claims = decode_token(challenge, expected_type="access")
     except Exception:
@@ -321,6 +335,7 @@ async def _login_with_challenge(body: dict, challenge: str, redis, ip: str) -> d
 
     await _clear_fails(redis, phone_mac, ip)
     tokens = await _issue_tokens(user)
+    _set_session_cookie(response, tokens["access_token"])
     await _audit_login("auth.login", user_id=user.id, tenant_id=user.tenant_id)
     return tokens
 
@@ -332,7 +347,7 @@ def _decrypt_totp(cipher: bytes | str) -> str:
 
 
 @router.post("/refresh", summary="刷新令牌（轮换 + 重放撤销）")
-async def refresh(body: dict) -> dict:
+async def refresh(body: dict, response: Response) -> dict:
     token = str(body.get("refresh_token") or "")
     try:
         claims = decode_token(token, expected_type="refresh")
@@ -415,6 +430,7 @@ async def refresh(body: dict) -> dict:
         tenant_id=tenant_id,
         resource_id=actor_id,
     )
+    _set_session_cookie(response, access)
     return {
         "access_token": access,
         "refresh_token": new_refresh,
@@ -425,7 +441,7 @@ async def refresh(body: dict) -> dict:
 
 
 @router.post("/logout", summary="登出（撤销当前及全部会话）")
-async def logout(principal: CurrentPrincipal, body: dict | None = None) -> dict:
+async def logout(principal: CurrentPrincipal, response: Response, body: dict | None = None) -> dict:
     """撤销 refresh 并递增 token_version，使该账号已签发 access 立即失效。"""
     from app.db.session import AsyncSessionFactory
     from app.db.tenant import without_tenant_filter
@@ -454,6 +470,7 @@ async def logout(principal: CurrentPrincipal, body: dict | None = None) -> dict:
         tenant_id=principal.tenant_id,
         resource_id=principal.user_id,
     )
+    response.delete_cookie(ACCESS_COOKIE_NAME, path="/")
     return {"status": "logged_out"}
 
 

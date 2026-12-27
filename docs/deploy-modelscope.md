@@ -98,10 +98,10 @@ curl -X PUT -H "Authorization: Bearer $MS_TOKEN" \
 API 触发重建（或页面点击），二者缺一不可。
 
 另：ms.show 直连域名的 WAF 会拦截**所有携带 `Authorization` 头的请求**
-（Code 10010101007「当前接口不支持通过SDK Token直接访问」）——不带 Bearer 的
-login 可通过，带令牌的 admin/ops 端点全部被拦；浏览器正常访问不受影响
-（页面走 cookies，不带 Bearer）。空间侧带认证 API 验收只能走浏览器或
-www.modelscope.cn 的 API 域（reset_restart 等空间管理 API 在 API 域，不受此限）。
+（Code 10010101007「当前接口不支持通过SDK Token直接访问」）。因此管理后台**不使用 Bearer**：
+登录/刷新同时下发 httpOnly 会话 Cookie `ra_access`（SameSite=Lax，Path=/），
+前端 `fetch` 同源自带 Cookie；脚本/API 客户端仍可用 `Authorization: Bearer <access>`。
+（`GET /api/v1/admin/auth/me` 等鉴权端点两者都接受。）
 
 ## 故障排查
 
