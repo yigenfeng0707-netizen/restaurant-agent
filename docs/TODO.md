@@ -310,5 +310,11 @@
 - ✅ 迁移双库重放：main + test 均升至 202612270100；openapi 重导出（49 路径 / 56 操作）
 - ✅ 2FA 绑定二维码：`POST /admin/auth/2fa/qr`（校验绑定 challenge → 返回 PNG data URI +
   otpauth URI，segno 生成），管理后台绑定面板直接显示二维码供验证器扫码（密钥仍可手动输入）
+- ✅ 演示超管：`RA_DEMO_MODE=true` 时 `superadmin` 免改密/免 2FA，登录直接签 `platform_founder`；
+  seeds 自动创建（口令 `RA_DEMO_SUPERADMIN_PASSWORD`）；生产启动强校验拒绝 `RA_DEMO_MODE`
+- ✅ 平台运营分析：`/admin/analytics/login-behavior`（成功/失败/锁定/改密/2FA、日趋势、24h 分布、
+  TOP 账号、失败来源 IP、最近认证事件）与 `/admin/analytics/customer-profile`（规模/同意率/标签/
+  频次分桶/渠道构成/高价值 TOP10，手机号 L4 不展示）；管理后台新增「登录行为」「顾客画像」页签
+- ✅ 审计跨租户：平台角色查询审计不再按 tenant 过滤（租户角色仍隔离）
 - ⬜ 生产侧：平台角色账号初始化（platform_ops/platform_founder）与首登改密演练
 

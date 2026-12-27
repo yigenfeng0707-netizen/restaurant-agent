@@ -149,6 +149,37 @@ async def bootstrap_admin_user(session) -> bool:
     return False
 
 
+async def bootstrap_demo_superadmin(session) -> bool:
+    """演示模式专用超管：免改密 / 免 2FA，登录即 platform_founder（生产强校验禁止 demo_mode）。"""
+    from app.config import get_settings
+    from app.core.security import hash_password
+    from app.models.tenant import User
+
+    settings = get_settings()
+    if not settings.demo_mode:
+        return False
+    with without_tenant_filter():
+        created = await session.execute(
+            pg_insert(User)
+            .values(
+                tenant_id=1,
+                user_type="admin",
+                name="演示超级管理员",
+                phone_mac=settings.demo_superadmin_phone,
+                password_hash=hash_password(settings.demo_superadmin_password),
+                status="active",
+                must_change_password=False,
+                token_version=1,
+            )
+            .on_conflict_do_nothing()
+        )
+    if created.rowcount:
+        print(f"[bootstrap] 演示超管 {settings.demo_superadmin_phone} 已创建（免改密 / 免 2FA）")
+        return True
+    print("[bootstrap] 演示超管已存在，未改动")
+    return False
+
+
 async def run(*, bootstrap_admin: bool = False) -> None:
     async with AsyncSessionFactory() as session:
         await seed_llm_routes(session)
@@ -157,6 +188,7 @@ async def run(*, bootstrap_admin: bool = False) -> None:
         await seed_scripts(session)
         if bootstrap_admin:
             await bootstrap_admin_user(session)
+        await bootstrap_demo_superadmin(session)
         await session.commit()
         print("[seed] 种子数据完成（路由 7 / 护栏 6 / 意图 7 / 话术 4；管理员不自动创建）")
 

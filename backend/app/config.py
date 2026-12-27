@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     login_lock_seconds: int = 900
     password_min_length: int = 12
 
+    # ---- 演示模式（仅演示环境；生产强校验拒绝） ----
+    # 开启后指定账号免改密/免 2FA，直接按平台超管（platform_founder）签发会话。
+    demo_mode: bool = False
+    demo_superadmin_phone: str = "superadmin"
+    demo_superadmin_password: str = "SuperDemo2026!"
+
     # ---- 字段级加密（L3/L4、平台凭证） ----
     # 密钥引用 ID：真实主密钥存放在 KMS / 加密配置中心，本配置仅存引用。
     crypto_key_id: str = "dev-key-001"
@@ -133,6 +139,8 @@ class Settings(BaseSettings):
             errors.append("RA_JWT_SECRET 必须为 ≥32 字节随机值（禁默认值）")
         if self.enable_mock_llm:
             errors.append("RA_ENABLE_MOCK_LLM 生产必须为 false")
+        if self.demo_mode:
+            errors.append("RA_DEMO_MODE 生产必须为 false（演示超管免 2FA 只在演示环境允许）")
         if not self.wechat_token:
             errors.append("RA_WECHAT_TOKEN 必须配置（否则微信回调验签 fail-open）")
         if not self.meituan_app_secret:

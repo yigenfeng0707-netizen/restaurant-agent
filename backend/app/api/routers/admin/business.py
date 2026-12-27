@@ -147,7 +147,7 @@ async def audit_logs(
         stmt = select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 200))
         if action:
             stmt = stmt.where(AuditLog.action == action)
-        if principal.tenant_id is not None:
+        if principal.tenant_id is not None and not principal.is_platform:
             stmt = stmt.where(AuditLog.tenant_id == principal.tenant_id)
         rows = await session.execute(stmt)
         items = [

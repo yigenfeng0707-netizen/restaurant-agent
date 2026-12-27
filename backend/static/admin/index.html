@@ -85,6 +85,8 @@ th{color:var(--muted);font-weight:500}
       <a data-p="script">话术库</a>
       <a data-p="quota">配额面板</a>
       <a data-p="cost">成本报表</a>
+      <a data-p="login">登录行为</a>
+      <a data-p="profile">顾客画像</a>
       <a data-p="audit">审计日志</a>
       <a data-p="gray">灰度门店</a>
     </div>
@@ -216,7 +218,8 @@ async function enter() {
 document.querySelectorAll("#nav a").forEach(a => a.onclick = () => nav(a.dataset.p));
 function nav(p) {
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.p === p));
-  ({tenant: pgTenant, kb: pgKb, script: pgScript, quota: pgQuota, cost: pgCost, audit: pgAudit, gray: pgGray})[p]();
+  ({tenant: pgTenant, kb: pgKb, script: pgScript, quota: pgQuota, cost: pgCost,
+    login: pgLogin, profile: pgProfile, audit: pgAudit, gray: pgGray})[p]();
 }
 
 /* ---------- 租户与门店 ---------- */
@@ -388,6 +391,87 @@ async function pgGray() {
       msg("#g-msg", "已保存", true); } catch (e) { msg("#g-msg", e.message); }
   };
   $("#g-refresh").onclick = load; load();
+}
+
+/* ---------- 通用条形 ---------- */
+function barList(rows, labelFn, valueFn, unit = "") {
+  const max = Math.max(1, ...rows.map(valueFn));
+  return rows.length ? rows.map(r => {
+    const v = valueFn(r);
+    return `<div style="display:flex;align-items:center;gap:8px;margin:4px 0">
+      <span style="width:76px;font-size:12px;color:#666">${esc(labelFn(r))}</span>
+      <span style="flex:1;background:#eef1f7;border-radius:4px;height:14px"><span style="display:block;height:14px;width:${Math.round(v / max * 100)}%;background:var(--pri);border-radius:4px"></span></span>
+      <span style="width:64px;text-align:right;font-size:12px">${v}${unit}</span></div>`;
+  }).join("") : "暂无数据";
+}
+function kpi(label, value, extra = "") {
+  return `<div><label>${label}</label><div style="font-size:22px;font-weight:600">${value}</div><div style="font-size:12px;color:#888">${extra}</div></div>`;
+}
+
+/* ---------- 登录行为分析 ---------- */
+async function pgLogin() {
+  $("#body").innerHTML = `<h2>登录行为分析</h2>
+  <div class="card"><div class="row">
+    <div style="flex:0"><label>统计窗口</label><select id="l-days"><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></select></div>
+    <div style="flex:0"><button id="l-load">刷新</button></div>
+  </div></div>
+  <div class="card" id="l-sum" style="color:#888">加载中…</div>
+  <div class="card"><h2 style="font-size:14px">每日登录 / 失败</h2><div id="l-daily"></div></div>
+  <div class="card"><h2 style="font-size:14px">登录时段分布（24 小时）</h2><div id="l-hourly"></div></div>
+  <div class="card"><h2 style="font-size:14px">活跃账号 TOP10</h2><div id="l-acc"></div></div>
+  <div class="card"><h2 style="font-size:14px">失败来源 IP TOP10</h2><div id="l-ip"></div></div>
+  <div class="card"><h2 style="font-size:14px">最近认证事件</h2><div id="l-recent"></div></div>`;
+  const load = async () => {
+    try {
+      const d = await api(`/analytics/login-behavior?days=${$("#l-days").value}`);
+      const s = d.summary;
+      $("#l-sum").innerHTML = `<div class="row" style="gap:24px">
+        ${kpi("登录成功", s.logins, `近 ${d.window_days} 天`)}
+        ${kpi("登录失败", s.fails)}
+        ${kpi("账号锁定", s.locked)}
+        ${kpi("改密次数", s.password_changes)}
+        ${kpi("绑定 2FA", s.totp_binds)}
+        ${kpi("主动登出", s.logouts)}</div>`;
+      $("#l-daily").innerHTML = d.daily.length ? `<table><tr><th>日期</th><th>成功</th><th>失败</th></tr>${d.daily.map(r => `<tr><td>${esc(r.day)}</td><td>${r.logins}</td><td>${r.fails ? `<span style="color:#c62828">${r.fails}</span>` : 0}</td></tr>`).join("")}</table>` : "暂无数据";
+      $("#l-hourly").innerHTML = barList(d.hourly, r => String(r.hour).padStart(2, "0") + " 时", r => r.logins, " 次");
+      $("#l-acc").innerHTML = d.accounts.length ? `<table><tr><th>名称</th><th>账号</th><th>成功</th><th>失败</th><th>最近</th></tr>${d.accounts.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.phone_mac)}</td><td>${r.logins}</td><td>${r.fails}</td><td>${esc((r.last_at || "").replace("T", " ").slice(0, 19))}</td></tr>`).join("")}</table>` : "暂无数据";
+      $("#l-ip").innerHTML = barList(d.ips, r => r.ip, r => r.fails, " 次");
+      $("#l-recent").innerHTML = d.recent.length ? `<table><tr><th>时间</th><th>动作</th><th>操作者</th><th>IP</th><th>原因</th></tr>${d.recent.map(r => `<tr><td>${esc(r.at)}</td><td><span class="tag">${esc(r.action)}</span></td><td>${esc(r.actor)}</td><td>${esc(r.ip)}</td><td>${esc(r.reason)}</td></tr>`).join("")}</table>` : "暂无数据";
+    } catch (e) { $("#l-sum").textContent = e.message; }
+  };
+  $("#l-load").onclick = load; $("#l-days").onchange = load; load();
+}
+
+/* ---------- 顾客画像分析 ---------- */
+async function pgProfile() {
+  $("#body").innerHTML = `<h2>顾客画像分析</h2>
+  <div class="card"><div class="row">
+    <div style="flex:0"><label>统计窗口</label><select id="p-days"><option value="30">近 30 天</option><option value="90">近 90 天</option><option value="365">近 365 天</option></select></div>
+    <div style="flex:0"><button id="p-load">刷新</button></div>
+    <div style="flex:0;align-self:flex-end;color:#888;font-size:12px">口径：顾客按门店去重；金额为订单实付；手机号为 L4 加密、不展示明细</div>
+  </div></div>
+  <div class="card" id="p-sum" style="color:#888">加载中…</div>
+  <div class="card"><h2 style="font-size:14px">标签分布</h2><div id="p-tags"></div></div>
+  <div class="card"><h2 style="font-size:14px">消费频次分桶</h2><div id="p-freq"></div></div>
+  <div class="card"><h2 style="font-size:14px">渠道 / 平台构成</h2><div id="p-ch"></div></div>
+  <div class="card"><h2 style="font-size:14px">高价值顾客 TOP10</h2><div id="p-top"></div></div>`;
+  const load = async () => {
+    try {
+      const d = await api(`/analytics/customer-profile?days=${$("#p-days").value}`);
+      const o = d.overview;
+      const rate = o.total ? Math.round(o.consented / o.total * 100) : 0;
+      $("#p-sum").innerHTML = `<div class="row" style="gap:24px">
+        ${kpi("顾客总数", o.total)}
+        ${kpi("窗口内新增", o.new_customers, `近 ${d.window_days} 天`)}
+        ${kpi("隐私同意率", rate + "%", `${o.consented}/${o.total}`)}
+        ${kpi("手机号授权", o.phone_consented, "独立勾选同意")}</div>`;
+      $("#p-tags").innerHTML = barList(d.tags, r => r.tag, r => r.cnt, " 人");
+      $("#p-freq").innerHTML = d.frequency.length ? `<table><tr><th>频次</th><th>人数</th><th>人均实付</th></tr>${d.frequency.map(r => `<tr><td>${esc(r.bucket)}</td><td>${r.customers}</td><td>￥${r.avg_amount}</td></tr>`).join("")}</table>` : "暂无数据";
+      $("#p-ch").innerHTML = d.channels.length ? `<table><tr><th>平台</th><th>订单数</th><th>实付合计</th></tr>${d.channels.map(r => `<tr><td><span class="tag">${esc(r.platform)}</span></td><td>${r.orders}</td><td>￥${r.amount}</td></tr>`).join("")}</table>` : "暂无数据";
+      $("#p-top").innerHTML = d.top_customers.length ? `<table><tr><th>顾客</th><th>标签</th><th>订单</th><th>实付合计</th><th>最近下单</th></tr>${d.top_customers.map(r => `<tr><td>${esc(r.nickname)}</td><td>${esc(r.tags)}</td><td>${r.orders}</td><td>￥${r.amount}</td><td>${esc(r.last_order)}</td></tr>`).join("")}</table>` : "暂无数据";
+    } catch (e) { $("#p-sum").textContent = e.message; }
+  };
+  $("#p-load").onclick = load; $("#p-days").onchange = load; load();
 }
 
 /* 启动 */

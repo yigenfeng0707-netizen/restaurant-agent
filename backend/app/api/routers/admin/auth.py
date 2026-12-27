@@ -96,10 +96,19 @@ async def _locked(redis, phone_mac: str, ip: str) -> bool:  # type: ignore[no-un
     )
 
 
+def _is_demo_superadmin(phone_mac: str) -> bool:
+    """演示模式：指定账号免改密 / 免 2FA，直接以平台超管身份登录（生产禁用）。"""
+    return settings.demo_mode and (phone_mac or "").strip() == settings.demo_superadmin_phone
+
+
 def _claims_for_user(user) -> dict:  # type: ignore[no-untyped-def]
+    if _is_demo_superadmin(getattr(user, "phone_mac", "") or ""):
+        role = "platform_founder"
+    else:
+        role = "tenant_admin" if user.user_type == "admin" else "tenant_staff"
     return {
         "tenant_id": user.tenant_id,
-        "role": "tenant_admin" if user.user_type == "admin" else "tenant_staff",
+        "role": role,
         "scope": "admin",
         "tv": int(getattr(user, "token_version", 1) or 1),
     }
@@ -259,7 +268,9 @@ async def login(body: dict, request: Request, response: Response) -> dict:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号不可用")
 
     # 首登强制改密：在 TOTP 绑定/登录之前完成，避免弱初始口令进入业务。
-    if getattr(user, "must_change_password", False):
+    # 演示超管例外：直接签发会话（免改密、免 2FA），仅演示环境且生产启动强校验拦截。
+    demo_super = _is_demo_superadmin(phone_mac)
+    if getattr(user, "must_change_password", False) and not demo_super:
         pwd_challenge = create_access_token(
             f"pwd:{user.id}",
             claims={"scope": "pwd_change", "purpose": "password_change"},
@@ -267,7 +278,7 @@ async def login(body: dict, request: Request, response: Response) -> dict:
         )
         return {"status": "password_change_required", "challenge": pwd_challenge}
 
-    if user.totp_enabled:
+    if user.totp_enabled and not demo_super:
         if not totp_code and not recovery_code:
             login_challenge = create_access_token(
                 f"2fa:{user.id}",
@@ -281,7 +292,7 @@ async def login(body: dict, request: Request, response: Response) -> dict:
                 "auth.login_fail", user_id=user.id, tenant_id=user.tenant_id, reason="2fa_failed"
             )
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "动态码或恢复码错误")
-    else:
+    elif not demo_super:
         secret = generate_totp_secret()
         await redis.set(f"ra:2fa:bind:{user.id}", secret, ex=BIND_SECRET_TTL_SEC)
         bind_challenge = create_access_token(
