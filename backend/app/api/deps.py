@@ -104,22 +104,34 @@ async def get_current_principal(
     authorization: Annotated[str | None, Header()] = None,
     x_access_token: Annotated[str | None, Header()] = None,
 ) -> Principal:
-    # 优先 Authorization（API/脚本）；浏览器管理后台走 httpOnly Cookie（WAF 会拦 Bearer），
-    # 部分网关会改写 Cookie 值（加引号/空白），统一清洗后再解码。
+    # 依次尝试 Authorization / X-Access-Token / Cookie：
+    # 魔搭 ms.show 网关会拦截客户端 Bearer，且会给转发请求注入自己的 Authorization，
+    # 因此不能只认第一个候选值——只接受能通过签名校验的那个令牌。
+    candidates: list[str] = []
     if authorization and authorization.startswith("Bearer "):
-        token = authorization.split(" ", 1)[1]
-    elif x_access_token:
-        token = x_access_token
-    else:
-        token = request.cookies.get(ACCESS_COOKIE_NAME, "")
-    token = token.strip().strip('"').strip("'")
-    if not token:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "缺少认证令牌")
-    try:
-        claims = decode_token(token, expected_type="access")
-    except jwt.PyJWTError:
-        logger.warning("令牌解码失败", token_len=len(token), head_char=token[:1])
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "认证令牌无效或已过期") from None
+        candidates.append(authorization.split(" ", 1)[1])
+    if x_access_token:
+        candidates.append(x_access_token)
+    cookie_token = request.cookies.get(ACCESS_COOKIE_NAME, "")
+    if cookie_token:
+        candidates.append(cookie_token)
+
+    claims: dict | None = None
+    failed = 0
+    for raw in candidates:
+        token = raw.strip().strip('"').strip("'")
+        if not token:
+            continue
+        try:
+            claims = decode_token(token, expected_type="access")
+            break
+        except jwt.PyJWTError:
+            failed += 1
+    if claims is None:
+        if not candidates or failed == 0:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "缺少认证令牌")
+        logger.warning("令牌解码失败", candidates=len(candidates))
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "认证令牌无效或已过期")
     scope = claims.get("scope")
     if scope in SENSITIVE_TOKEN_SCOPES:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "该令牌仅限认证中间步骤使用")
