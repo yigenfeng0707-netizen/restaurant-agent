@@ -12,9 +12,12 @@ import jwt
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_logger
 from app.core.security import decode_token
 from app.core.tenant import TenantContext, set_tenant_context
 from app.db.session import get_db
+
+logger = get_logger("app.api.deps")
 
 PLATFORM_ROLES = frozenset({"platform_founder", "platform_ops", "platform_cs"})
 
@@ -99,17 +102,23 @@ class Principal:
 async def get_current_principal(
     request: Request,
     authorization: Annotated[str | None, Header()] = None,
+    x_access_token: Annotated[str | None, Header()] = None,
 ) -> Principal:
-    # 优先 Authorization（API/脚本）；浏览器管理后台走 httpOnly Cookie（WAF 会拦 Bearer）。
+    # 优先 Authorization（API/脚本）；浏览器管理后台走 httpOnly Cookie（WAF 会拦 Bearer），
+    # 部分网关会改写 Cookie 值（加引号/空白），统一清洗后再解码。
     if authorization and authorization.startswith("Bearer "):
         token = authorization.split(" ", 1)[1]
+    elif x_access_token:
+        token = x_access_token
     else:
         token = request.cookies.get(ACCESS_COOKIE_NAME, "")
+    token = token.strip().strip('"').strip("'")
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "缺少认证令牌")
     try:
         claims = decode_token(token, expected_type="access")
     except jwt.PyJWTError:
+        logger.warning("令牌解码失败", token_len=len(token), head_char=token[:1])
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "认证令牌无效或已过期") from None
     scope = claims.get("scope")
     if scope in SENSITIVE_TOKEN_SCOPES:
