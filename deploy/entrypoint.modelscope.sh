@@ -24,7 +24,13 @@ redis-server --daemonize yes --port 6379 --save "" --appendonly no
 echo "[space] 数据库迁移 + 种子数据"
 cd /app
 alembic upgrade head
-python -m app.core.seeds || echo "[space] 种子数据已存在，跳过"
+# 演示空间管理员：seeds 不再内置账密，改由引导参数创建（首登强制改密 + 绑定 2FA）。
+# 口令可用 RA_BOOTSTRAP_ADMIN_PASSWORD 覆盖；默认演示口令仅够首登一次，登录后必须修改。
+export RA_BOOTSTRAP_ADMIN="${RA_BOOTSTRAP_ADMIN:-true}"
+export RA_BOOTSTRAP_ADMIN_PHONE="${RA_BOOTSTRAP_ADMIN_PHONE:-admin}"
+export RA_BOOTSTRAP_ADMIN_PASSWORD="${RA_BOOTSTRAP_ADMIN_PASSWORD:-RestaurantDemo2026!}"
+python -m app.core.seeds --bootstrap-admin || echo "[space] 种子数据已存在，跳过"
+echo "[space] 演示管理员：${RA_BOOTSTRAP_ADMIN_PHONE}（初始口令见部署变量，首登强制改密）"
 
 echo "[space] 启动 worker（后台）"
 python -m app.tasks.worker > /tmp/worker.log 2>&1 &

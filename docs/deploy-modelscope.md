@@ -46,6 +46,13 @@
 - LLM 默认 mock 模式（`RA_ENABLE_MOCK_LLM=true`），无厂商资质也能完整体验对话链路；
 - 数据密钥每次启动随机生成（演示环境无持久加密数据）；
 - **数据不持久**：空间重建/重启后数据库重置。
+- 演示管理员由 `entrypoint.modelscope.sh` 以 `--bootstrap-admin` 引导创建：
+  账号 `admin`、初始口令 `RestaurantDemo2026!`（可用 `RA_BOOTSTRAP_ADMIN_PHONE` /
+  `RA_BOOTSTRAP_ADMIN_PASSWORD` 覆盖），**首次登录强制改密并绑定 2FA**（改密需 ≥12 位，
+  绑定后一次性展示 10 个恢复码）。seeds 本身不再内置任何账密。
+- 远程验证：ms.show 直连需带浏览器头；API 侧请用专用地址
+  `https://studio-<owner>-<space>.api-inference.modelscope.net` + `Authorization: Bearer <MS_TOKEN>`
+  （例：`GET /api/v1/health` 返回 `{"status":"ok"}`）。
 
 ## 前端访问入口（重要）
 
