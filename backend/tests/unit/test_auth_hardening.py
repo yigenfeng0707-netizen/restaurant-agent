@@ -100,6 +100,14 @@ async def test_totp_bind_and_recovery_code_single_use(anon_client, db_session, t
     bind = first.json()
     assert bind["status"] == "bind_totp_required"
 
+    # 绑定二维码：data URI + 含同一 secret 的 otpauth 配置；非法 challenge 被拒
+    qr = await anon_client.post("/api/v1/admin/auth/2fa/qr", json={"challenge": bind["challenge"]})
+    assert qr.status_code == 200
+    assert qr.json()["qr_data_uri"].startswith("data:image/png;base64,")
+    assert bind["totp_secret"] in qr.json()["otpauth_uri"]
+    bad_qr = await anon_client.post("/api/v1/admin/auth/2fa/qr", json={"challenge": "not-a-token"})
+    assert bad_qr.status_code == 401
+
     code = pyotp.TOTP(bind["totp_secret"]).now()
     bound = await anon_client.post(
         "/api/v1/admin/auth/2fa/bind", json={"challenge": bind["challenge"], "totp": code}

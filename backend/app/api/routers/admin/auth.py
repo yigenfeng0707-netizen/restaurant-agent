@@ -541,6 +541,40 @@ async def me(principal: CurrentPrincipal) -> dict:
     }
 
 
+@router.post("/2fa/qr", summary="2FA 绑定二维码（PNG data URI，供验证器 App 扫码）")
+async def totp_qr(body: dict) -> dict:
+    """按绑定 challenge 取暂存 secret，返回 otpauth 二维码（data URI）。
+
+    二维码只包含 otpauth:// 配置，不含任何业务数据；绑定 challenge 10 分钟有效。
+    """
+    import base64
+    import io
+
+    import segno
+
+    challenge = str(body.get("challenge") or "")
+    if not challenge:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "challenge 必填")
+    try:
+        claims = decode_token(challenge, expected_type="access")
+    except Exception:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "challenge 无效或已过期") from None
+    if claims.get("scope") != "2fa" or not str(claims.get("sub", "")).startswith("2fa:"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "challenge 用途不符")
+
+    user_id = int(str(claims["sub"]).split(":", 1)[1])
+    secret = await get_redis().get(f"ra:2fa:bind:{user_id}")
+    if not secret:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "绑定会话已过期，请重新登录发起绑定")
+    user = await _fetch_user(user_id)
+    uri = provisioning_uri(secret, (user.phone_mac if user else None) or "admin")
+
+    buf = io.BytesIO()
+    segno.make(uri, error="m").save(buf, kind="png", scale=8, border=3)
+    encoded = base64.b64encode(buf.getvalue()).decode()
+    return {"qr_data_uri": f"data:image/png;base64,{encoded}", "otpauth_uri": uri}
+
+
 @router.post("/2fa/bind", summary="2FA 绑定确认（challenge + 动态码；返回一次性恢复码）")
 async def bind_2fa(body: dict) -> dict:
     """校验 challenge 与动态码；加密落库 TOTP secret，并生成一次性恢复码。"""

@@ -57,7 +57,8 @@ th{color:var(--muted);font-weight:500}
     <label>或使用一次性恢复码</label><input id="lg-recovery-code" placeholder="恢复码（可选）">
   </div>
   <div id="lg-bind" style="display:none">
-    <div class="msg ok" style="display:block">首次登录需绑定 2FA：请将下方密钥添加到验证器 App（如 Google Authenticator），再输入动态码完成绑定。</div>
+    <div class="msg ok" style="display:block">首次登录需绑定 2FA：用验证器 App 扫描下方二维码（或手动输入密钥），再输入动态码完成绑定。</div>
+    <div style="text-align:center;margin:8px 0"><img id="lg-qr" alt="2FA 绑定二维码" style="display:none;width:180px;height:180px;border:1px solid var(--line);border-radius:8px"></div>
     <label>密钥（Base32）</label><input id="lg-secret" readonly>
     <label>动态码</label><input id="lg-bind-code" inputmode="numeric" placeholder="6 位动态码">
     <button id="lg-bind-btn" style="width:100%;margin-top:12px" class="ghost">确认绑定</button>
@@ -138,11 +139,13 @@ $("#lg-btn").onclick = async () => {
       return;
     }
     if (d.status === "bind_totp_required") {
-      // 首次登录：展示密钥 → 输入动态码绑定
+      // 首次登录：展示二维码 + 密钥 → 输入动态码绑定
       PENDING_BIND = {challenge: d.challenge, secret: d.totp_secret};
       $("#lg-secret").value = d.totp_secret;
       $("#lg-bind").style.display = "block";
-      msg("#lg-msg", "请按密钥完成 2FA 绑定", true);
+      $("#lg-qr").style.display = "none";
+      loadQr(d.challenge);
+      msg("#lg-msg", "请扫码并输入动态码完成绑定", true);
       return;
     }
     if (d.status === "2fa_required") {
@@ -184,6 +187,16 @@ $("#lg-bind-btn").onclick = async () => {
     msg("#lg-msg", "2FA 绑定成功，请保存恢复码后用新密码登录", true);
   } catch (e) { msg("#lg-msg", e.message); }
 };
+async function loadQr(challenge) {
+  try {
+    const r = await fetch(API + "/auth/2fa/qr", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({challenge})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "二维码生成失败");
+    $("#lg-qr").src = d.qr_data_uri;
+    $("#lg-qr").style.display = "block";
+  } catch (e) { msg("#lg-msg", e.message); }
+}
 $("#lg-pass").addEventListener("keydown", e => { if (e.key === "Enter") $("#lg-btn").click(); });
 $("#logout").onclick = async () => {
   try {

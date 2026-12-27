@@ -307,5 +307,8 @@
   - 关键发现：ms.show 网关会拦截客户端 Bearer，并给转发请求注入自己的 Authorization，
     故鉴权改为多候选（Authorization → X-Access-Token → Cookie）逐个验签，只接受合法令牌
   - 注：api-inference 域由网关独占 Authorization，应用 Bearer 被网关截获，仅适合健康检查
-- ✅ 迁移双库重放：main + test 均升至 202612270100；openapi 重导出（48 路径 / 55 操作）
+- ✅ 迁移双库重放：main + test 均升至 202612270100；openapi 重导出（49 路径 / 56 操作）
+- ✅ 2FA 绑定二维码：`POST /admin/auth/2fa/qr`（校验绑定 challenge → 返回 PNG data URI +
+  otpauth URI，segno 生成），管理后台绑定面板直接显示二维码供验证器扫码（密钥仍可手动输入）
 - ⬜ 生产侧：平台角色账号初始化（platform_ops/platform_founder）与首登改密演练
+
