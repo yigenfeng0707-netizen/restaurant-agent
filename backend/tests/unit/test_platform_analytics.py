@@ -79,7 +79,24 @@ async def test_demo_superadmin_login_skips_password_change_and_2fa(
     assert again.json()["status"] == "password_change_required"
 
 
-@pytest.mark.parametrize("path", ["/api/v1/admin/analytics/login-behavior", "/api/v1/admin/analytics/customer-profile"])
+async def test_demo_activity_seed_is_gated_by_demo_mode(db_session, monkeypatch):  # type: ignore[no-untyped-def]
+    from app.config import get_settings
+    from app.core import seeds as seeds_mod
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "demo_mode", False)
+    assert await seeds_mod.seed_demo_activity(db_session) is False
+
+    monkeypatch.setattr(settings, "demo_mode", True)
+    assert await seeds_mod.seed_demo_activity(db_session) is True
+    # 幂等：已有顾客则不再生成
+    assert await seeds_mod.seed_demo_activity(db_session) is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/v1/admin/analytics/login-behavior", "/api/v1/admin/analytics/customer-profile"],
+)
 async def test_analytics_shape_and_permission(anon_client, db_session, tenants, path):  # type: ignore[no-untyped-def]
     user = await _make_user(db_session, tenants, phone_mac="analyticsuser", must_change_password=False)
 

@@ -180,6 +180,86 @@ async def bootstrap_demo_superadmin(session) -> bool:
     return False
 
 
+async def seed_demo_activity(
+    session, tenant_id: int = 1, store_id: int = 1, customers: int = 48, days: int = 60
+) -> bool:  # type: ignore[no-untyped-def]
+    """演示模式：生成顾客与订单样本，供「顾客画像 / 登录行为」演示（已有顾客则跳过）。"""
+    import datetime as dt
+    import random
+
+    from sqlalchemy import func, select
+
+    from app.config import get_settings
+    from app.models.tenant import Customer
+    from app.models.trade import Order
+
+    if not get_settings().demo_mode:
+        return False
+    with without_tenant_filter():
+        existing = await session.execute(select(func.count()).select_from(Customer))
+    if existing.scalar_one():
+        print("[seed] 已有顾客数据，跳过演示样本")
+        return False
+
+    rnd = random.Random(20261227)
+    tag_pool = [
+        "附近上班", "价格敏感", "高频复购", "午市客", "晚市客",
+        "外卖为主", "堂食为主", "偏好辣", "关注优惠", "新客",
+    ]
+    platforms = ["微信小程序", "美团", "抖音"]
+    now = dt.datetime.now(dt.UTC)
+
+    people: list[Customer] = []
+    for i in range(customers):
+        created = now - dt.timedelta(days=rnd.randint(0, days), hours=rnd.randint(0, 20))
+        consented = rnd.random() < 0.86
+        people.append(
+            Customer(
+                tenant_id=tenant_id,
+                store_id=store_id,
+                customer_hash=f"demo-{i:03d}",
+                nickname=f"顾客{i + 1:02d}",
+                tags=rnd.sample(tag_pool, rnd.randint(1, 3)),
+                consent_at=created if consented else None,
+                phone_consent_at=(
+                    created if consented and rnd.random() < 0.55 else None
+                ),
+            )
+        )
+    session.add_all(people)
+    await session.flush()
+
+    orders: list[Order] = []
+    seq = 0
+    for idx, person in enumerate(people):
+        # 复购分布：约 25% 高频，40% 中频，其余低频；10% 订单为无顾客归属
+        volume = rnd.choices([1, 2, 3, 5, 8, 12], weights=[30, 25, 18, 14, 8, 5])[0]
+        for _ in range(volume):
+            seq += 1
+            placed = now - dt.timedelta(days=rnd.randint(0, days), hours=rnd.randint(0, 22))
+            orders.append(
+                Order(
+                    tenant_id=tenant_id,
+                    store_id=store_id,
+                    platform=rnd.choice(platforms),
+                    platform_order_id=f"demo-{idx:03d}-{seq:04d}",
+                    customer_id=person.id,
+                    status="completed",
+                    pay_amount=rnd.choice([18, 22, 28, 35, 42, 58, 68, 88, 128, 168, 228]),
+                    pickup_type=rnd.choices(
+                        ["dine_in", "takeout", "delivery"], weights=[45, 35, 20]
+                    )[0],
+                    placed_at=placed,
+                    paid_at=placed,
+                    completed_at=placed,
+                )
+            )
+    session.add_all(orders)
+    await session.flush()
+    print(f"[seed] 演示样本：{len(people)} 位顾客 / {len(orders)} 笔订单")
+    return True
+
+
 async def run(*, bootstrap_admin: bool = False) -> None:
     async with AsyncSessionFactory() as session:
         await seed_llm_routes(session)
@@ -189,6 +269,7 @@ async def run(*, bootstrap_admin: bool = False) -> None:
         if bootstrap_admin:
             await bootstrap_admin_user(session)
         await bootstrap_demo_superadmin(session)
+        await seed_demo_activity(session)
         await session.commit()
         print("[seed] 种子数据完成（路由 7 / 护栏 6 / 意图 7 / 话术 4；管理员不自动创建）")
 
