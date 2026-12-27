@@ -24,7 +24,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 # 强制测试环境（在导入 app 之前）
 os.environ.setdefault("RA_ENV", "test")
 os.environ.setdefault("RA_ENABLE_MOCK_LLM", "true")
-os.environ.setdefault("RA_DEV_DATA_KEY_B64", "PcWUNre+WU3XMB8/3e63WiwWFwXn0CZqpp8Eug56wYM=")
+# CI 可能注入空值（secret 未配置），空字符串同样视为未配置
+if not os.environ.get("RA_DEV_DATA_KEY_B64"):
+    os.environ["RA_DEV_DATA_KEY_B64"] = "PcWUNre+WU3XMB8/3e63WiwWFwXn0CZqpp8Eug56wYM="
 os.environ.setdefault(
     "RA_DATABASE_URL", "postgresql+asyncpg://ra:ra@127.0.0.1:5432/restaurant_agent_test"
 )
