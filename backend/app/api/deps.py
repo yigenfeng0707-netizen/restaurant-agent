@@ -54,11 +54,20 @@ PERMISSIONS = {
         "billing:write",
         "ticket:read",
         "session:read",
+        "order:read",
+        "order:write",
+        "menu:write",
+        "store:write",
     },
-    "tenant_staff": {"ticket:read", "session:read", "kb:read"},
+    "tenant_staff": {"ticket:read", "session:read", "kb:read", "order:read", "order:write"},
 }
 
-MINIAPP_PERMS = frozenset({"tenant:read", "session:read", "ticket:read", "kb:read", "forecast:write"})
+MINIAPP_PERMS = frozenset(
+    {
+        "tenant:read", "session:read", "ticket:read", "kb:read", "forecast:write",
+        "order:read", "order:write", "menu:write", "store:write",
+    }
+)
 SENSITIVE_TOKEN_SCOPES = frozenset({"2fa", "2fa_login", "pwd_change"})
 # 管理后台会话 Cookie（httpOnly；魔搭 ms.show 的 WAF 会拦截所有 Bearer 头）
 ACCESS_COOKIE_NAME = "ra_access"

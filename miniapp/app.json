@@ -1,6 +1,7 @@
 {
   "pages": [
     "pages/login/index",
+    "pages/orders/index",
     "pages/dash/index",
     "pages/brief/index",
     "pages/forecast/index",
@@ -19,6 +20,7 @@
     "backgroundColor": "#ffffff",
     "borderStyle": "black",
     "list": [
+      { "pagePath": "pages/orders/index", "text": "订单" },
       { "pagePath": "pages/dash/index", "text": "看板" },
       { "pagePath": "pages/brief/index", "text": "简报" },
       { "pagePath": "pages/forecast/index", "text": "备货" },

@@ -60,6 +60,35 @@ const api = {
   messages: function (storeId, page) {
     return request("/api/v1/miniapp/messages?store_id=" + storeId + "&page=" + (page || 1));
   },
+  orders: function (storeId, status) {
+    return request(
+      "/api/v1/miniapp/orders?store_id=" + storeId + (status ? "&status=" + status : "")
+    );
+  },
+  transition: function (orderId, action) {
+    return request("/api/v1/miniapp/orders/" + orderId + "/transition", {
+      method: "POST",
+      data: { action: action },
+    });
+  },
+  menu: function (storeId) {
+    return request("/api/v1/miniapp/menu?store_id=" + storeId);
+  },
+  menuAvailability: function (itemId, available) {
+    return request("/api/v1/miniapp/menu/" + itemId + "/availability", {
+      method: "POST",
+      data: { available: available },
+    });
+  },
+  storeStatus: function (storeId) {
+    return request("/api/v1/miniapp/store/status?store_id=" + storeId);
+  },
+  setStoreStatus: function (storeId, status) {
+    return request("/api/v1/miniapp/store/status?store_id=" + storeId, {
+      method: "POST",
+      data: { status: status },
+    });
+  },
 };
 
 module.exports = { api: api, BASE: BASE, request: request };

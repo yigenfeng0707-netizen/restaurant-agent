@@ -202,3 +202,246 @@ async def resolve_handoff(ticket_id: int, body: dict, principal: Annotated[Princ
         )
         await session.commit()
     return {"ok": True}
+
+
+# ---------- 订单工作台 / 菜品 / 营业状态 ----------
+
+# 门店可执行的状态流转（与 orders_status_check 的状态集一致）
+_ORDER_TRANSITIONS: dict[str, tuple[frozenset[str], str]] = {
+    "accept": (frozenset({"placed", "paid"}), "cooking"),
+    "ready": (frozenset({"cooking"}), "delivered"),
+    "complete": (frozenset({"delivered", "cooking"}), "completed"),
+    "cancel": (frozenset({"placed", "paid", "cooking"}), "canceled"),
+}
+_STATUS_LABEL = {
+    "placed": "待接单",
+    "paid": "已支付待接单",
+    "cooking": "制作中",
+    "delivered": "待取餐",
+    "completed": "已完成",
+    "canceled": "已退单",
+    "refunded": "已退款",
+}
+_PENDING = ("placed", "paid", "cooking")
+
+
+@router.get("/orders", summary="订单工作台（新单优先，含条数与待处理总数）")
+async def orders(
+    store_id: int,
+    principal: Annotated[Principal, Depends(require_perm("order:read"))],
+    status: str | None = None,
+    limit: int = 30,
+) -> dict:
+    from sqlalchemy import func, select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.trade import Order, OrderItem
+
+    async with AsyncSessionFactory() as session:
+        base = select(Order).where(Order.store_id == store_id)
+        if principal.tenant_id is not None:
+            base = base.where(Order.tenant_id == principal.tenant_id)
+        stmt = base.where(Order.status == status) if status else base
+        rows = (
+            await session.execute(stmt.order_by(Order.placed_at.desc()).limit(limit))
+        ).scalars().all()
+        counts: dict[int, int] = {}
+        if rows:
+            res = await session.execute(
+                select(OrderItem.order_id, func.count())
+                .where(OrderItem.order_id.in_([r.id for r in rows]))
+                .group_by(OrderItem.order_id)
+            )
+            counts = {oid: int(n) for oid, n in res.all()}
+        pending_total = len((await session.execute(base.where(Order.status.in_(_PENDING)))).scalars().all())
+
+    return {
+        "items": [
+            {
+                "id": r.id,
+                "order_no": r.platform_order_id,
+                "platform": r.platform,
+                "status": r.status,
+                "status_label": _STATUS_LABEL.get(r.status, r.status),
+                "amount": str(r.pay_amount),
+                "pickup_type": r.pickup_type,
+                "item_count": counts.get(r.id, 0),
+                "placed_at": r.placed_at.isoformat() if r.placed_at else None,
+            }
+            for r in rows
+        ],
+        "pending_total": pending_total,
+    }
+
+
+@router.post("/orders/{order_id}/transition", summary="订单流转（接单/出餐/完成/退单，全程审计）")
+async def transition_order(
+    order_id: int,
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("order:write"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.trade import Order
+    from app.service.audit_svc import write_audit
+
+    action = str(body.get("action") or "")
+    rule = _ORDER_TRANSITIONS.get(action)
+    if rule is None:
+        raise HTTPException(400, f"不支持的动作：{action or '空'}")
+    allowed_from, target = rule
+
+    async with AsyncSessionFactory() as session:
+        stmt = select(Order).where(Order.id == order_id)
+        if principal.tenant_id is not None:
+            stmt = stmt.where(Order.tenant_id == principal.tenant_id)
+        order = (await session.execute(stmt)).scalar_one_or_none()
+        if order is None:
+            raise HTTPException(404, "订单不存在")
+        if order.status not in allowed_from:
+            raise HTTPException(409, f"当前状态 {_STATUS_LABEL.get(order.status, order.status)} 不允许该操作")
+        before = order.status
+        order.status = target
+        await write_audit(
+            action=f"order.{action}",
+            resource="order",
+            actor_id=principal.user_id or None,
+            actor_type="user",
+            tenant_id=order.tenant_id,
+            resource_id=order.id,
+            detail={"before": before, "after": target, "order_no": order.platform_order_id},
+            session=session,
+        )
+        await session.commit()
+
+    return {"id": order_id, "status": target, "status_label": _STATUS_LABEL.get(target, target)}
+
+
+@router.get("/menu", summary="菜品列表（含售罄状态）")
+async def menu(store_id: int, principal: Annotated[Principal, Depends(require_perm("order:read"))]) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.kb import MenuItem
+
+    async with AsyncSessionFactory() as session:
+        stmt = select(MenuItem).where(MenuItem.store_id == store_id)
+        if principal.tenant_id is not None:
+            stmt = stmt.where(MenuItem.tenant_id == principal.tenant_id)
+        rows = (await session.execute(stmt.order_by(MenuItem.category, MenuItem.id))).scalars().all()
+
+    return {
+        "items": [
+            {
+                "id": m.id,
+                "name": m.name,
+                "category": m.category,
+                "price": str(m.price),
+                "is_available": bool(m.is_available),
+            }
+            for m in rows
+        ]
+    }
+
+
+@router.post("/menu/{item_id}/availability", summary="菜品上架/售罄（审计留痕）")
+async def set_menu_availability(
+    item_id: int,
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("menu:write"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.kb import MenuItem
+    from app.service.audit_svc import write_audit
+
+    available = bool(body.get("available"))
+    async with AsyncSessionFactory() as session:
+        stmt = select(MenuItem).where(MenuItem.id == item_id)
+        if principal.tenant_id is not None:
+            stmt = stmt.where(MenuItem.tenant_id == principal.tenant_id)
+        item = (await session.execute(stmt)).scalar_one_or_none()
+        if item is None:
+            raise HTTPException(404, "菜品不存在")
+        before = bool(item.is_available)
+        item.is_available = available
+        await write_audit(
+            action="menu.availability",
+            resource="menu_item",
+            actor_id=principal.user_id or None,
+            actor_type="user",
+            tenant_id=item.tenant_id,
+            resource_id=item.id,
+            detail={"field": "is_available", "before": str(before), "after": str(available)},
+            session=session,
+        )
+        await session.commit()
+
+    return {"id": item_id, "is_available": available}
+
+
+@router.get("/store/status", summary="营业状态查询")
+async def get_store_status(
+    store_id: int, principal: Annotated[Principal, Depends(require_perm("order:read"))]
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.tenant import Store
+
+    async with AsyncSessionFactory() as session:
+        stmt = select(Store).where(Store.id == store_id)
+        if principal.tenant_id is not None:
+            stmt = stmt.where(Store.tenant_id == principal.tenant_id)
+        store = (await session.execute(stmt)).scalar_one_or_none()
+    if store is None:
+        raise HTTPException(404, "门店不存在")
+    return {
+        "store_id": store.id,
+        "name": store.name,
+        "status": store.status,
+        "is_open": store.status == "open",
+    }
+
+
+@router.post("/store/status", summary="营业开关（营业/打烊/暂停接单）")
+async def set_store_status(
+    store_id: int,
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("store:write"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.tenant import Store
+    from app.service.audit_svc import write_audit
+
+    target = str(body.get("status") or "")
+    if target not in {"open", "closed", "temp_close", "paused"}:
+        raise HTTPException(400, "非法营业状态")
+
+    async with AsyncSessionFactory() as session:
+        stmt = select(Store).where(Store.id == store_id)
+        if principal.tenant_id is not None:
+            stmt = stmt.where(Store.tenant_id == principal.tenant_id)
+        store = (await session.execute(stmt)).scalar_one_or_none()
+        if store is None:
+            raise HTTPException(404, "门店不存在")
+        before = store.status
+        store.status = target
+        await write_audit(
+            action="store.status",
+            resource="store",
+            actor_id=principal.user_id or None,
+            actor_type="user",
+            tenant_id=store.tenant_id,
+            resource_id=store.id,
+            detail={"field": "status", "before": before, "after": target},
+            session=session,
+        )
+        await session.commit()
+
+    return {"store_id": store_id, "status": target}
+

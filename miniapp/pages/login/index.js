@@ -10,7 +10,7 @@ Page({
 
   onLoad() {
     if (wx.getStorageSync("ra_token")) {
-      wx.switchTab({ url: "/pages/dash/index" });
+      wx.switchTab({ url: "/pages/orders/index" });
       return;
     }
     // 正式环境用 wx.login 拿 code；游客 appid 下会失败，回退演示 code
@@ -41,7 +41,7 @@ Page({
         const app = getApp();
         app.globalData.storeId = store.store_id;
         app.globalData.storeName = store.name;
-        wx.switchTab({ url: "/pages/dash/index" });
+        wx.switchTab({ url: "/pages/orders/index" });
       })
       .catch((err) => {
         this.setData({ error: err.message });

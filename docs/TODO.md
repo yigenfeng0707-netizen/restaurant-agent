@@ -318,6 +318,11 @@
 - ✅ 审计跨租户：平台角色查询审计不再按 tenant 过滤（租户角色仍隔离）
 - ✅ 门店端原生小程序工程 `miniapp/`（可导入微信开发者工具）：登录/看板/简报/备货/消息 5 页，
   复用 `/api/v1/miniapp/*`，令牌走 `X-Access-Token`（网关占用 Authorization），`urlCheck=false`
+- ✅ 门店端订单工作台：`/miniapp/orders`（新单优先 + 待处理角标 + 状态筛选）、
+  `/miniapp/orders/{id}/transition`（接单/出餐/完成/退单，状态机校验 + 审计留痕）、
+  `/miniapp/menu` + `/menu/{id}/availability`（售罄/恢复）、`/store/status` 查改（营业/打烊）；
+  H5 与原生小程序均新增「订单」页，H5 增「菜品」页；租户 staff 与 miniapp scope 追加
+  order:read/write、menu:write、store:write 权限
 - ⬜ 顾客端（C 端）页面与服务端 code2session 正式接入（当前仅微信消息回调，无 C 端 UI）
 - ⬜ 生产侧：平台角色账号初始化（platform_ops/platform_founder）与首登改密演练
 

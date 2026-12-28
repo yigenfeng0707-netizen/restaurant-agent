@@ -1,0 +1,68 @@
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 9px;
+  background: #d64545;
+  color: #fff;
+  font-size: 11px;
+}
+
+.no {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.filters {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.chip {
+  padding: 5px 12px;
+  border-radius: 14px;
+  background: #fff;
+  color: #8a90a0;
+  font-size: 12px;
+}
+
+.chip.on {
+  background: #4f6ef2;
+  color: #fff;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mini {
+  flex: 1;
+  height: 32px;
+  line-height: 32px;
+  font-size: 13px;
+  padding: 0;
+  margin: 0;
+}
+
+.mini.sub {
+  background: #fff;
+  color: #d64545;
+  border: 1px solid #d64545;
+}

@@ -1,0 +1,29 @@
+<view class="page">
+  <view class="card">
+    <view class="row">
+      <view class="title">订单工作台 <text wx:if="{{pending > 0}}" class="badge">{{pending}}</text></view>
+      <view class="tag {{storeOpen ? 'ok' : 'bad'}}" bindtap="toggleStore">{{storeOpen ? "营业中 · 打烊" : "已打烊 · 开张"}}</view>
+    </view>
+    <view wx:if="{{error}}" class="msg">{{error}}</view>
+    <view wx:if="{{hint}}" class="msg ok">{{hint}}</view>
+  </view>
+
+  <view class="filters">
+    <view wx:for="{{filters}}" wx:key="value" class="chip {{filter === item.value ? 'on' : ''}}" data-v="{{item.value}}" bindtap="pick">{{item.label}}</view>
+  </view>
+
+  <view wx:if="{{loading && items.length === 0}}" class="card empty">加载中…</view>
+  <view wx:elif="{{items.length === 0}}" class="card empty">暂无订单</view>
+
+  <view class="card" wx:for="{{items}}" wx:key="id">
+    <view class="row">
+      <view class="no">#{{item.order_no || item.id}}</view>
+      <view class="tag {{item.status === 'cooking' ? 'ok' : ''}}">{{item.status_label}}</view>
+    </view>
+    <view class="muted">{{item.platform}} · {{item.item_count}} 件 · ￥{{item.amount}} · {{item.time}}</view>
+    <view class="actions">
+      <button wx:for="{{item.actions}}" wx:for-item="act" wx:key="key" class="mini {{act.key === 'cancel' ? 'sub' : 'ghost'}}"
+        data-id="{{item.id}}" data-action="{{act.key}}" bindtap="doAction">{{act.label}}</button>
+    </view>
+  </view>
+</view>

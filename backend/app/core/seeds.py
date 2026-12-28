@@ -340,6 +340,44 @@ async def seed_demo_activity(
             )
     session.add_all(lines)
     await session.flush()
+
+    # 工作台演示单：当日各状态各留 1 单，便于演示接单/出餐/完成
+    live: list[Order] = []
+    for status, minutes_ago in (("placed", 4), ("paid", 9), ("cooking", 16), ("delivered", 25)):
+        placed = now - dt.timedelta(minutes=minutes_ago)
+        live.append(
+            Order(
+                tenant_id=tenant_id,
+                store_id=store_id,
+                platform="微信小程序",
+                platform_order_id=f"LIVE-{status.upper()}",
+                customer_id=people[0].id if people else None,
+                status=status,
+                pay_amount=68,
+                pickup_type="dine_in",
+                placed_at=placed,
+                paid_at=placed if status != "placed" else None,
+            )
+        )
+    session.add_all(live)
+    await session.flush()
+
+    live_lines: list[OrderItem] = []
+    for order in live:
+        for item in menu[:2]:
+            live_lines.append(
+                OrderItem(
+                    tenant_id=tenant_id,
+                    order_id=order.id,
+                    menu_item_id=item.id,
+                    name=item.name,
+                    quantity=1,
+                    unit_price=item.price,
+                    subtotal=item.price,
+                )
+            )
+    session.add_all(live_lines)
+    await session.flush()
     print(
         f"[seed] 演示样本：{len(people)} 位顾客 / {len(orders)} 笔订单 / "
         f"{len(menu)} 个菜品 / {len(lines)} 条明细"
