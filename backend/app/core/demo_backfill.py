@@ -40,7 +40,52 @@ async def run(days: int = 14) -> None:
             print(f"[backfill] {name}生成失败：{exc}")
 
     await _humanize_brief_text()
+    await _seed_demo_printer()
     print(f"[backfill] 指标回填 {ok}/{days + 1} 天，简报与备货已生成")
+
+
+async def _seed_demo_printer() -> None:
+    """演示环境预置一台 mock 打印机，让订单页「打印」开箱可用。"""
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.print import Printer
+    from app.models.tenant import Store
+
+    try:
+        with without_tenant_filter():
+            async with AsyncSessionFactory() as session:
+                store = (
+                    await session.scalars(select(Store).order_by(Store.id).limit(1))
+                ).first()
+                if store is None:
+                    return
+                exists = (
+                    await session.scalars(
+                        select(Printer.id).where(
+                            Printer.tenant_id == store.tenant_id,
+                            Printer.store_id == store.id,
+                        )
+                    )
+                ).first()
+                if exists is not None:
+                    return
+                session.add(
+                    Printer(
+                        tenant_id=store.tenant_id,
+                        store_id=store.id,
+                        name="前台小票机",
+                        provider="mock",
+                        sn="MOCK-DEMO",
+                        is_default=True,
+                        status="active",
+                    )
+                )
+                await session.commit()
+                print("[backfill] 已创建演示 mock 打印机")
+    except Exception as exc:  # 打印预置失败不影响空间启动
+        print(f"[backfill] 演示打印机创建失败：{exc}")
 
 
 async def _humanize_brief_text(limit: int = 5) -> None:

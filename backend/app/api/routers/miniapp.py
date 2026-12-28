@@ -17,24 +17,107 @@ router = APIRouter(prefix="/miniapp", tags=["miniapp"])
 settings = get_settings()
 
 
-@router.post("/auth/login", summary="小程序登录（code2session 换发 JWT）")
+@router.post("/auth/login", summary="小程序登录（code2session → 绑定账号 → JWT）")
 async def login(body: dict) -> dict:
-    """code → openid →（换发）本平台 JWT。session_key 服务端禁止下发。
+    """code → code2session → openid → 已绑定员工账号 → 本平台 JWT。
 
-    评审 A2：仅非生产环境允许 mock openid + 种子租户；生产必须走 code2session
-    换取 openid 并映射真实用户（未接入前直接拒绝，防认证绕过）。
+    - 配置了微信小程序 AppID/Secret：走真实 code2session，按 openid 找员工账号签令牌；
+      生产未绑定 openid 直接 403（不能自助建号，避免越权）；
+    - 未配置（演示/联调）：非生产回落到设备级令牌（tenant_miniapp），生产直接 501。
+    session_key 只在服务端使用，服务端禁止下发。
     """
-    code = body.get("code", "")
+    code = str(body.get("code") or "").strip()
     if not code:
         raise HTTPException(400, "缺少 code")
-    if settings.is_prod:
-        raise HTTPException(501, "生产小程序登录需接入微信 code2session，尚未配置")
-    # dev/test：mock openid 与种子租户（降低为 staff 角色，不授予管理权限）
-    tenant_id, store_id = 1, 1
-    token = create_access_token(
-        f"mini:{code[:8]}", claims={"tenant_id": tenant_id, "role": "tenant_staff", "scope": "tenant_miniapp"}
+
+    from app.service.wechat_svc import code2session
+
+    try:
+        identity = await code2session(code)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+
+    if identity.get("mock"):
+        if settings.is_prod:
+            raise HTTPException(501, "生产小程序登录需配置微信 code2session 凭据")
+        tenant_id, store_id = 1, 1
+        token = create_access_token(
+            f"mini:{code[:8]}",
+            claims={"tenant_id": tenant_id, "role": "tenant_staff", "scope": "tenant_miniapp"},
+        )
+        return {
+            "access_token": token,
+            "merchant_id": tenant_id,
+            "stores": [{"store_id": store_id, "name": "示例门店"}],
+        }
+
+    import secrets as _secrets
+
+    from sqlalchemy import select
+
+    from app.core.security import hash_password
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.tenant import Store, User
+    from app.service.audit_svc import write_audit
+
+    openid = str(identity["openid"])
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            user = (
+                await session.scalars(
+                    select(User).where(User.wechat_openid == openid).order_by(User.id).limit(1)
+                )
+            ).first()
+            if user is None:
+                if settings.is_prod:
+                    raise HTTPException(403, "该微信账号未绑定门店员工，请让店长在员工管理里绑定 openid")
+                # 非生产：自动建演示店员，降低联调门槛（生产禁止自助建号）
+                stores = (
+                    await session.scalars(select(Store).where(Store.tenant_id == 1).order_by(Store.id))
+                ).all()
+                user = User(
+                    tenant_id=1,
+                    user_type="staff",
+                    name="微信访客",
+                    phone_mac=f"wx:{openid[-14:]}",
+                    wechat_openid=openid,
+                    password_hash=hash_password(_secrets.token_urlsafe(18)),
+                    status="active",
+                    must_change_password=True,
+                    token_version=1,
+                )
+                session.add(user)
+                await session.flush()
+            if user.status != "active":
+                raise HTTPException(401, "账号不可用")
+            user.last_login_at = datetime.now(UTC)
+            stores = (
+                await session.scalars(
+                    select(Store).where(Store.tenant_id == user.tenant_id).order_by(Store.id)
+                )
+            ).all()
+            token = _issue_miniapp_token(user)
+            result = {
+                "access_token": token,
+                "token_type": "bearer",
+                "role": _role_of(user),
+                "user": {"id": user.id, "name": user.name, "phone_masked": _mask_phone(user.phone_mac)},
+                "stores": [{"store_id": s.id, "name": s.name} for s in stores],
+            }
+            user_id, tenant_id = user.id, user.tenant_id
+            await session.commit()
+
+    await write_audit(
+        action="auth.login",
+        resource="user",
+        actor_id=user_id,
+        actor_type="user",
+        tenant_id=tenant_id,
+        resource_id=user_id,
+        detail={"reason": "wechat_code2session"},
     )
-    return {"access_token": token, "merchant_id": tenant_id, "stores": [{"store_id": store_id, "name": "示例门店"}]}
+    return result
 
 
 # ---------- 账号口令登录 / 改密（店长与店员） ----------
@@ -863,6 +946,7 @@ def _staff_item(user) -> dict:  # type: ignore[no-untyped-def]
         "role_label": "店长" if user.user_type == "admin" else "店员",
         "status": user.status,
         "must_change_password": bool(user.must_change_password),
+        "wechat_bound": bool(user.wechat_openid),
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
     }
 
@@ -907,12 +991,15 @@ async def create_staff(
     name = str(body.get("name") or "").strip()
     phone = str(body.get("phone") or "").strip()
     role = str(body.get("role") or "staff").strip()
+    wechat_openid = str(body.get("wechat_openid") or "").strip() or None
     if not (1 <= len(name) <= 64):
         raise HTTPException(400, "姓名必填（不超过 64 字）")
     if not (3 <= len(phone) <= 64):
         raise HTTPException(400, "登录账号（手机号）必填")
     if role not in {"staff", "admin"}:
         raise HTTPException(400, "角色仅支持 staff / admin")
+    if wechat_openid is not None and len(wechat_openid) > 64:
+        raise HTTPException(400, "openid 过长")
 
     initial_password = _gen_initial_password()
     async with AsyncSessionFactory() as session:
@@ -923,12 +1010,23 @@ async def create_staff(
         ).first()
         if exists is not None:
             raise HTTPException(409, "该登录账号已存在")
+        if wechat_openid is not None:
+            bound = (
+                await session.scalars(
+                    select(User.id).where(
+                        User.tenant_id == tenant_id, User.wechat_openid == wechat_openid
+                    )
+                )
+            ).first()
+            if bound is not None:
+                raise HTTPException(409, "该微信 openid 已绑定其他员工")
         user = User(
             tenant_id=tenant_id,
             user_type=role,
             name=name,
             phone_mac=phone,
             phone_enc=encrypt_field(phone),
+            wechat_openid=wechat_openid,
             password_hash=hash_password(initial_password),
             status="active",
             must_change_password=True,
@@ -1039,5 +1137,233 @@ async def set_staff_status(
         await session.commit()
 
     return {"id": staff_id, "status": target}
+
+
+# ---------- 云打印（小票） ----------
+
+
+@router.get("/printers", summary="打印机列表（店长）")
+async def list_printers(
+    store_id: int,
+    principal: Annotated[Principal, Depends(require_perm("printer:write"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.print import Printer
+
+    tenant_id = require_tenant_id(principal)
+    async with AsyncSessionFactory() as session:
+        rows = (
+            await session.scalars(
+                select(Printer)
+                .where(Printer.tenant_id == tenant_id, Printer.store_id == store_id)
+                .order_by(Printer.id)
+            )
+        ).all()
+    return {
+        "items": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "provider": p.provider,
+                "sn": p.sn,
+                "is_default": bool(p.is_default),
+                "status": p.status,
+            }
+            for p in rows
+        ]
+    }
+
+
+@router.post("/printers", summary="新增打印机（mock 演示 / custom 云打印回调）")
+async def create_printer(
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("printer:write"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.core.crypto import encrypt_field
+    from app.db.session import AsyncSessionFactory
+    from app.models.print import Printer
+    from app.service.audit_svc import write_audit
+
+    tenant_id = require_tenant_id(principal)
+    name = str(body.get("name") or "").strip()
+    provider = str(body.get("provider") or "mock").strip()
+    sn = str(body.get("sn") or "").strip() or None
+    endpoint_url = str(body.get("endpoint_url") or "").strip() or None
+    secret = str(body.get("secret") or "").strip() or None
+    store_id = int(body.get("store_id") or 0)
+    if not (1 <= len(name) <= 64):
+        raise HTTPException(400, "打印机名称必填（不超过 64 字）")
+    if provider not in {"mock", "custom"}:
+        raise HTTPException(400, "provider 仅支持 mock / custom")
+    if provider == "custom" and not endpoint_url:
+        raise HTTPException(400, "custom 打印机需配置云端回传地址 endpoint_url")
+    if store_id <= 0:
+        raise HTTPException(400, "缺少 store_id")
+
+    async with AsyncSessionFactory() as session:
+        exists = (
+            await session.scalars(
+                select(Printer.id).where(
+                    Printer.tenant_id == tenant_id,
+                    Printer.store_id == store_id,
+                    Printer.name == name,
+                )
+            )
+        ).first()
+        if exists is not None:
+            raise HTTPException(409, "同名打印机已存在")
+        has_default = (
+            await session.scalars(
+                select(Printer.id).where(
+                    Printer.tenant_id == tenant_id,
+                    Printer.store_id == store_id,
+                    Printer.is_default.is_(True),
+                )
+            )
+        ).first()
+        printer = Printer(
+            tenant_id=tenant_id,
+            store_id=store_id,
+            name=name,
+            provider=provider,
+            sn=sn,
+            endpoint_url=endpoint_url,
+            secret_enc=encrypt_field(secret) if secret else None,
+            is_default=has_default is None,
+            status="active",
+        )
+        session.add(printer)
+        await session.flush()
+        await write_audit(
+            action="printer.create",
+            resource="printer",
+            actor_id=principal.user_id or None,
+            actor_type="user",
+            tenant_id=tenant_id,
+            resource_id=printer.id,
+            detail={"purpose": provider},
+            session=session,
+        )
+        await session.commit()
+        result = {
+            "id": printer.id,
+            "name": printer.name,
+            "provider": printer.provider,
+            "sn": printer.sn,
+            "is_default": bool(printer.is_default),
+            "status": printer.status,
+        }
+
+    return result
+
+
+@router.post("/printers/{printer_id}/status", summary="启用/停用打印机")
+async def set_printer_status(
+    printer_id: int,
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("printer:write"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.print import Printer
+    from app.service.audit_svc import write_audit
+
+    target = str(body.get("status") or "")
+    if target not in {"active", "disabled"}:
+        raise HTTPException(400, "状态仅支持 active / disabled")
+    tenant_id = require_tenant_id(principal)
+    async with AsyncSessionFactory() as session:
+        printer = (
+            await session.scalars(
+                select(Printer).where(
+                    Printer.id == printer_id, Printer.tenant_id == tenant_id
+                )
+            )
+        ).first()
+        if printer is None:
+            raise HTTPException(404, "打印机不存在")
+        before = printer.status
+        printer.status = target
+        await write_audit(
+            action="printer.status",
+            resource="printer",
+            actor_id=principal.user_id or None,
+            actor_type="user",
+            tenant_id=tenant_id,
+            resource_id=printer.id,
+            detail={"field": "status", "before": before, "after": target},
+            session=session,
+        )
+        await session.commit()
+
+    return {"id": printer_id, "status": target}
+
+
+@router.post("/orders/{order_id}/print", summary="打印订单小票（mock/custom 派发，失败可重试）")
+async def print_order_receipt(
+    order_id: int,
+    principal: Annotated[Principal, Depends(require_perm("print:write"))],
+) -> dict:
+    from app.service.audit_svc import write_audit
+    from app.service.print_svc import enqueue_order_receipt
+
+    tenant_id = require_tenant_id(principal)
+    try:
+        result = await enqueue_order_receipt(order_id, tenant_id=tenant_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from None
+    await write_audit(
+        action="print.receipt",
+        resource="print_job",
+        actor_id=principal.user_id or None,
+        actor_type="user",
+        tenant_id=tenant_id,
+        resource_id=int(result.get("job_id") or 0) or None,
+        detail={"result": result.get("status")},
+    )
+    return result
+
+
+@router.get("/print-jobs", summary="打印任务列表（最近）")
+async def list_print_jobs(
+    store_id: int,
+    principal: Annotated[Principal, Depends(require_perm("print:write"))],
+    limit: int = 20,
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.print import PrintJob
+
+    limit = max(1, min(limit, 100))
+    async with AsyncSessionFactory() as session:
+        rows = (
+            await session.scalars(
+                select(PrintJob)
+                .where(PrintJob.store_id == store_id)
+                .order_by(PrintJob.id.desc())
+                .limit(limit)
+            )
+        ).all()
+    return {
+        "items": [
+            {
+                "id": j.id,
+                "order_id": j.order_id,
+                "status": j.status,
+                "attempts": j.attempts,
+                "last_error": j.last_error,
+                "printed_at": j.printed_at.isoformat() if j.printed_at else None,
+                "created_at": j.created_at.isoformat() if j.created_at else None,
+                "preview": (j.content or "").split("\n")[0] if j.content else "",
+            }
+            for j in rows
+        ]
+    }
 
 

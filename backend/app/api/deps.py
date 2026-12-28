@@ -60,10 +60,12 @@ PERMISSIONS = {
         "store:write",
         "staff:read",
         "staff:write",
+        "print:write",
+        "printer:write",
     },
     "tenant_staff": {
         "ticket:read", "session:read", "kb:read", "order:read", "order:write",
-        "review:read", "review:write",
+        "review:read", "review:write", "print:write",
     },
 }
 
@@ -71,7 +73,7 @@ MINIAPP_PERMS = frozenset(
     {
         "tenant:read", "session:read", "ticket:read", "kb:read", "forecast:write",
         "order:read", "order:write", "menu:write", "store:write",
-        "review:read", "review:write",
+        "review:read", "review:write", "print:write",
     }
 )
 SENSITIVE_TOKEN_SCOPES = frozenset({"2fa", "2fa_login", "pwd_change"})

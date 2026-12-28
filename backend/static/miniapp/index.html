@@ -82,6 +82,9 @@ th{color:var(--muted);font-weight:400}
   </div>
   <div id="lg-msg" class="msg"></div>
   <button id="lg-btn" style="margin-top:20px">进入门店</button>
+  <div class="muted" style="margin-top:16px;text-align:center">
+    顾客端演示：<a href="/customer/?store_id=1&table_no=A08" style="color:var(--pri)">扫码点餐（C 端）</a>
+  </div>
 </div>
 
 <div id="top">门店助手<span id="top-user"></span></div>
@@ -91,6 +94,7 @@ th{color:var(--muted);font-weight:400}
   <div data-p="insights">经营</div>
   <div data-p="reviews">评价</div>
   <div data-p="staff">员工</div>
+  <div data-p="print">打印</div>
   <div data-p="dash">看板</div>
   <div data-p="brief">简报</div>
   <div data-p="forecast">备货</div>
@@ -182,7 +186,7 @@ function enter() {
 document.querySelectorAll("#tabs div").forEach(t => t.onclick = () => nav(t.dataset.p));
 function nav(p) {
   document.querySelectorAll("#tabs div").forEach(t => t.classList.toggle("on", t.dataset.p === p));
-  ({orders: pgOrders, menu: pgMenu, insights: pgInsights, reviews: pgReviews, staff: pgStaff, dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
+  ({orders: pgOrders, menu: pgMenu, insights: pgInsights, reviews: pgReviews, staff: pgStaff, print: pgPrint, dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
 }
 
 /* ---------- 订单工作台 ---------- */
@@ -222,10 +226,12 @@ async function pgOrders() {
               <div class="muted">${esc(o.platform)} · ${o.item_count} 件 · ¥${esc(o.amount)} · ${esc((o.placed_at || "").replace("T", " ").slice(5, 16))}</div>
             </div>
             <div class="ops">${(ORDER_ACTIONS[o.status] || []).map(([a, label]) =>
-              `<button data-id="${o.id}" data-action="${a}" class="${a === "cancel" ? "sub" : ""}">${label}</button>`).join("")}</div>
+              `<button data-id="${o.id}" data-action="${a}" class="${a === "cancel" ? "sub" : ""}">${label}</button>`).join("")}
+              <button data-id="${o.id}" data-print="1" class="ghost">打印</button></div>
           </div>`).join("")
         : "暂无订单";
-      $("#o-out").querySelectorAll("button").forEach(b => (b.onclick = () => act(b.dataset.id, b.dataset.action)));
+      $("#o-out").querySelectorAll("button").forEach(b => (b.onclick = () =>
+        b.dataset.print ? printOrder(b.dataset.id) : act(b.dataset.id, b.dataset.action)));
     } catch (e) { $("#o-out").textContent = e.message; }
   };
   const act = async (id, action) => {
@@ -239,6 +245,13 @@ async function pgOrders() {
       const d = await api(`/orders/${id}/transition`, {method: "POST", body: JSON.stringify(payload)});
       msg("#o-msg", `订单 #${id} 已${d.status_label}`, true);
       load();
+    } catch (e) { msg("#o-msg", e.message); }
+  };
+  const printOrder = async (id) => {
+    try {
+      const d = await api(`/orders/${id}/print`, {method: "POST"});
+      const ok = d.status === "printed";
+      msg("#o-msg", `小票${ok ? "已打印" : "打印失败：" + (d.error || "未知错误")}${d.printer ? "（" + d.printer + "）" : "（未配置打印机，演示模式）"}`, ok);
     } catch (e) { msg("#o-msg", e.message); }
   };
   const storeBtn = async () => {
@@ -486,6 +499,101 @@ async function pgStaff() {
     } catch (e) { msg("#st-form-msg", e.status === 403 ? "仅店长账号可新建员工" : e.message); }
   };
   load();
+}
+
+/* ---------- 云打印 ---------- */
+async function pgPrint() {
+  $("#body").innerHTML = `
+    <div class="card">
+      <div class="bar"><h3 style="margin:0">打印机</h3>
+        <button id="pr-add" style="width:auto;padding:6px 12px;font-size:12px">添加</button></div>
+      <div class="muted" style="margin-top:6px">mock：演示模式直接标记打印成功；custom：填云打印厂商回传地址与密钥（真实出纸需厂商 SN）。</div>
+      <div id="pr-msg" class="msg"></div>
+      <div id="pr-out" class="empty">加载中…</div>
+    </div>
+    <div class="card" id="pr-form" style="display:none">
+      <h3>添加打印机</h3>
+      <label>名称</label><input id="pr-name" placeholder="如 前台小票机">
+      <label>类型</label>
+      <select id="pr-provider"><option value="mock">mock（演示）</option><option value="custom">custom（云打印）</option></select>
+      <label>打印机 SN（custom 必填）</label><input id="pr-sn" placeholder="如 8xxx-xxxx">
+      <label>云端回传地址（custom 必填）</label><input id="pr-url" placeholder="https://...">
+      <label>回调密钥（选填）</label><input id="pr-secret" type="password">
+      <div id="pr-form-msg" class="msg"></div>
+      <button id="pr-save" style="margin-top:10px">保存</button>
+    </div>
+    <div class="card">
+      <h3>最近打印任务</h3>
+      <div id="pj-out" class="empty">加载中…</div>
+    </div>`;
+
+  const loadPrinters = async () => {
+    try {
+      const d = await api(`/printers?store_id=${STORE}`);
+      const items = d.items || [];
+      $("#pr-out").className = "";
+      $("#pr-out").innerHTML = items.length
+        ? items.map(p => `<div class="order">
+            <div>
+              <div class="no">${esc(p.name)} <span class="tag ${p.status === "active" ? "ok" : "bad"}">${p.status === "active" ? "启用" : "停用"}</span>
+                ${p.is_default ? '<span class="tag">默认</span>' : ""}</div>
+              <div class="muted">${esc(p.provider)}${p.sn ? " · SN " + esc(p.sn) : ""}</div>
+            </div>
+            <div class="ops"><button class="${p.status === "active" ? "sub" : ""}" data-id="${p.id}" data-status="${p.status === "active" ? "disabled" : "active"}">${p.status === "active" ? "停用" : "启用"}</button></div>
+          </div>`).join("")
+        : "暂无打印机（添加一台 mock 打印机即可在订单页打印小票）";
+      $("#pr-out").querySelectorAll("button").forEach(b => (b.onclick = async () => {
+        try {
+          await api(`/printers/${b.dataset.id}/status`, {method: "POST", body: JSON.stringify({status: b.dataset.status})});
+          msg("#pr-msg", "已更新", true);
+          loadPrinters();
+        } catch (e) { msg("#pr-msg", e.message); }
+      }));
+    } catch (e) {
+      $("#pr-out").className = "msg err";
+      $("#pr-out").textContent = e.status === 403 ? "仅店长账号可配置打印机" : e.message;
+    }
+  };
+  const loadJobs = async () => {
+    try {
+      const d = await api(`/print-jobs?store_id=${STORE}&limit=10`);
+      const items = d.items || [];
+      $("#pj-out").className = "";
+      $("#pj-out").innerHTML = items.length
+        ? items.map(j => `<div class="order">
+            <div>
+              <div class="no">任务 #${j.id} <span class="tag ${j.status === "printed" ? "ok" : j.status === "failed" ? "bad" : ""}">${esc(j.status)}</span></div>
+              <div class="muted">${esc((j.created_at || "").replace("T", " ").slice(5, 16))} · 订单 ${esc(j.order_id)}${j.attempts > 1 ? " · 尝试 " + j.attempts + " 次" : ""}</div>
+              ${j.last_error ? `<div class="muted" style="color:var(--bad)">${esc(j.last_error)}</div>` : ""}
+            </div>
+          </div>`).join("")
+        : "暂无打印任务";
+    } catch (e) { $("#pj-out").textContent = e.status === 403 ? "无权查看打印任务" : e.message; }
+  };
+
+  $("#pr-add").onclick = () => {
+    const box = $("#pr-form");
+    box.style.display = box.style.display === "none" ? "block" : "none";
+  };
+  $("#pr-save").onclick = async () => {
+    try {
+      await api("/printers", {method: "POST", body: JSON.stringify({
+        store_id: STORE,
+        name: $("#pr-name").value.trim(),
+        provider: $("#pr-provider").value,
+        sn: $("#pr-sn").value.trim(),
+        endpoint_url: $("#pr-url").value.trim(),
+        secret: $("#pr-secret").value.trim(),
+      })});
+      $("#pr-form").style.display = "none";
+      ["#pr-name", "#pr-sn", "#pr-url", "#pr-secret"].forEach(s => { $(s).value = ""; });
+      msg("#pr-msg", "打印机已添加", true);
+      loadPrinters();
+    } catch (e) { msg("#pr-form-msg", e.status === 403 ? "仅店长账号可添加打印机" : e.message); }
+  };
+
+  loadPrinters();
+  loadJobs();
 }
 
 /* ---------- 看板 ---------- */

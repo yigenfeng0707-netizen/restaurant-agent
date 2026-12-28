@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     wechat_appid: str = ""
     wechat_secret: str = ""
     wechat_aes_key: str = ""      # 消息加解密密钥（兼容模式）
+    # ---- 微信小程序（code2session 正式接入） ----
+    wechat_mini_appid: str = ""
+    wechat_mini_secret: str = ""
 
     # ---- 美团 / 抖音（服务商模式） ----
     meituan_app_id: str = ""

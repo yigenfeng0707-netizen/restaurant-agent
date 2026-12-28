@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>扫码点餐</title>
+<style>
+:root{--ink:#1f2329;--muted:#8a90a0;--line:#e9ebf2;--pri:#ff6b3d;--ok:#2e9e6b;--bad:#d64545;--bg:#f5f6fa}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font:15px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);max-width:520px;margin:0 auto;min-height:100vh;padding-bottom:96px}
+.header{background:linear-gradient(135deg,#ff8a5c,#ff5f2e);color:#fff;padding:22px 18px 18px}
+.header h1{font-size:20px;margin-bottom:4px}
+.header .sub{font-size:12px;opacity:.92}
+.notice{margin:12px 14px;padding:10px 12px;border-radius:10px;font-size:13px;display:none}
+.notice.err{display:block;background:#fdecec;color:var(--bad)}
+.notice.ok{display:block;background:#e6f5ee;color:var(--ok)}
+.cats{display:flex;gap:8px;overflow-x:auto;padding:12px 14px;position:sticky;top:0;background:var(--bg);z-index:2}
+.cats div{flex:0 0 auto;padding:6px 14px;border-radius:16px;background:#fff;color:var(--muted);font-size:13px;border:1px solid var(--line)}
+.cats div.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+.sec{padding:0 14px}
+.sec h3{font-size:13px;color:var(--muted);margin:14px 0 8px;font-weight:500}
+.dish{display:flex;gap:12px;background:#fff;border-radius:12px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px rgba(20,30,60,.04)}
+.dish .info{flex:1;min-width:0}
+.dish .name{font-size:15px;font-weight:600}
+.dish .desc{font-size:12px;color:var(--muted);margin-top:2px}
+.dish .price{color:var(--pri);font-weight:700;margin-top:6px}
+.stepper{display:flex;align-items:center;gap:8px;align-self:center}
+.stepper button{width:28px;height:28px;border-radius:14px;border:1px solid var(--pri);background:#fff;color:var(--pri);font-size:16px;line-height:1}
+.stepper button.plus{background:var(--pri);color:#fff}
+.stepper .qty{min-width:18px;text-align:center;font-size:14px}
+.footer{position:fixed;left:0;right:0;bottom:0;max-width:520px;margin:0 auto;background:#fff;border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:12px;z-index:5}
+.footer .sum{flex:1}
+.footer .sum .amt{font-size:19px;font-weight:700;color:var(--pri)}
+.footer button{border:0;border-radius:22px;background:var(--pri);color:#fff;font:inherit;font-weight:600;padding:11px 26px}
+.footer button:disabled{background:#d8dbe6}
+.panel{position:fixed;inset:0;background:rgba(20,24,35,.45);display:none;align-items:flex-end;z-index:9}
+.panel .sheet{background:#fff;width:100%;max-width:520px;margin:0 auto;border-radius:16px 16px 0 0;padding:18px 16px 26px}
+.panel h3{font-size:16px;margin-bottom:12px}
+.seg{display:flex;gap:8px;margin:6px 0 12px}
+.seg div{flex:1;text-align:center;padding:9px;border-radius:9px;border:1px solid var(--line);font-size:13px;color:var(--muted)}
+.seg div.on{border-color:var(--pri);color:var(--pri);font-weight:600}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 5px}
+textarea{width:100%;border:1px solid var(--line);border-radius:9px;padding:10px;font:inherit;resize:none}
+.panel .submit{width:100%;margin-top:14px;border:0;border-radius:10px;background:var(--pri);color:#fff;font:inherit;font-weight:600;padding:13px}
+.card{background:#fff;border-radius:14px;margin:14px;padding:16px}
+.card .row{display:flex;justify-content:space-between;font-size:13px;padding:6px 0;border-bottom:1px dashed var(--line)}
+.card .row:last-child{border-bottom:0}
+.card .no{font-size:13px;color:var(--muted)}
+.steps{display:flex;gap:6px;margin:12px 0 4px}
+.steps div{flex:1;text-align:center;font-size:11px;color:var(--muted);padding:7px 2px;border-radius:8px;background:#f2f4f9}
+.steps div.on{background:#fff3ee;color:var(--pri);font-weight:600}
+.big{font-size:26px;font-weight:700}
+.center{text-align:center;color:var(--muted);padding:28px 16px;font-size:13px}
+button.ghost{background:#fff;color:var(--pri);border:1px solid var(--pri);border-radius:10px;padding:12px;width:100%;font:inherit;font-weight:600;margin-top:10px}
+</style>
+</head>
+<body>
+
+<div id="menu-view">
+  <div class="header">
+    <h1 id="store-name">加载中…</h1>
+    <div class="sub" id="store-sub">扫码点餐 · 现点现做</div>
+  </div>
+  <div id="notice" class="notice"></div>
+  <div class="cats" id="cats"></div>
+  <div class="sec" id="dishes"></div>
+  <div class="footer">
+    <div class="sum"><div class="amt" id="cart-total">￥0.00</div><div class="no" id="cart-count">未选购菜品</div></div>
+    <button id="checkout" disabled>去下单</button>
+  </div>
+</div>
+
+<div id="order-view" style="display:none">
+  <div class="header">
+    <h1>订单状态</h1>
+    <div class="sub" id="o-no">—</div>
+  </div>
+  <div id="o-notice" class="notice"></div>
+  <div class="card" id="o-card"></div>
+  <div style="padding:0 14px 24px">
+    <button id="o-pay" style="width:100%;border:0;border-radius:12px;background:var(--pri);color:#fff;font:inherit;font-weight:600;padding:14px">立即支付</button>
+    <button class="ghost" id="o-back">继续点餐</button>
+  </div>
+</div>
+
+<div class="panel" id="panel">
+  <div class="sheet">
+    <h3>确认订单</h3>
+    <div class="seg" id="seg">
+      <div data-v="dine_in" class="on">堂食</div>
+      <div data-v="takeout">打包带走</div>
+    </div>
+    <label>备注（口味、忌口等，选填）</label>
+    <textarea id="note" rows="2" placeholder="如：少辣、不要香菜"></textarea>
+    <div id="panel-msg" class="notice"></div>
+    <button class="submit" id="submit-order">提交订单</button>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const params = new URLSearchParams(location.search);
+const STORE_ID = Number(params.get("store_id") || 1);
+const TABLE_NO = params.get("table_no") || "";
+const SESSION_KEY = "ra_cus_" + STORE_ID;
+let TOKEN = sessionStorage.getItem(SESSION_KEY) || "";
+const cart = new Map();  // id -> {item, qty}
+let MENU = null, PICKUP = "dine_in", CURRENT_ORDER = null;
+
+function notify(sel, text, ok) {
+  const el = $(sel);
+  el.className = "notice " + (ok ? "ok" : "err");
+  el.textContent = text;
+}
+
+async function api(path, opts = {}) {
+  const headers = {"Content-Type": "application/json", ...(opts.headers || {})};
+  if (TOKEN) headers["X-Access-Token"] = TOKEN;
+  const resp = await fetch("/api/v1/customer" + path, {...opts, headers});
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const err = new Error(data.detail || data.message || ("请求失败 " + resp.status));
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
+}
+
+async function ensureSession() {
+  if (TOKEN) return;
+  const d = await api("/session", {method: "POST", body: JSON.stringify({store_id: STORE_ID, table_no: TABLE_NO})});
+  TOKEN = d.access_token;
+  sessionStorage.setItem(SESSION_KEY, TOKEN);
+}
+
+async function loadMenu() {
+  try {
+    await ensureSession();
+    MENU = await api(`/menu?store_id=${STORE_ID}`);
+    $("#store-name").textContent = MENU.store_name || "门店";
+    $("#store-sub").textContent = TABLE_NO ? `桌号 ${TABLE_NO} · 扫码点餐` : "扫码点餐 · 现点现做";
+    if (!MENU.is_open) notify("#notice", "门店当前休息中，暂不接单；可先浏览菜单", false);
+    renderCats();
+    renderDishes();
+  } catch (e) {
+    notify("#notice", e.message, false);
+    $("#store-name").textContent = "加载失败";
+  }
+}
+
+function renderCats() {
+  const cats = MENU.categories || [];
+  $("#cats").innerHTML = cats.map((c, i) => `<div data-i="${i}" class="${i === 0 ? "on" : ""}">${esc(c.name)}</div>`).join("");
+  $("#cats").querySelectorAll("div").forEach(el => el.onclick = () => {
+    $("#cats").querySelectorAll("div").forEach(x => x.classList.toggle("on", x === el));
+    const sec = [...$("#dishes").querySelectorAll(".sec-title")].find(h => h.dataset.i === el.dataset.i);
+    if (sec) sec.scrollIntoView({behavior: "smooth", block: "start"});
+  });
+}
+
+function renderDishes() {
+  const cats = MENU.categories || [];
+  $("#dishes").innerHTML = cats.map((c, i) => `<h3 class="sec-title" data-i="${i}">${esc(c.name)}</h3>` + c.items.map(it => `
+    <div class="dish">
+      <div class="info">
+        <div class="name">${esc(it.name)}</div>
+        <div class="desc">${esc(c.name)}</div>
+        <div class="price">￥${esc(it.price)}</div>
+      </div>
+      <div class="stepper">
+        <button data-id="${it.id}" data-act="minus">−</button>
+        <span class="qty" id="q-${it.id}">0</span>
+        <button class="plus" data-id="${it.id}" data-act="plus">+</button>
+      </div>
+    </div>`).join("")).join("");
+  $("#dishes").querySelectorAll("button").forEach(b => b.onclick = () => {
+    const id = Number(b.dataset.id);
+    const item = (MENU.categories || []).flatMap(c => c.items).find(x => x.id === id);
+    if (!item) return;
+    const cur = cart.get(id) || {item, qty: 0};
+    cur.qty += b.dataset.act === "plus" ? 1 : -1;
+    if (cur.qty <= 0) cart.delete(id); else cart.set(id, cur);
+    $(`#q-${id}`).textContent = cart.get(id)?.qty || 0;
+    renderCart();
+  });
+}
+
+function renderCart() {
+  let total = 0, count = 0;
+  cart.forEach(({item, qty}) => { total += Number(item.price) * qty; count += qty; });
+  $("#cart-total").textContent = "￥" + total.toFixed(2);
+  $("#cart-count").textContent = count ? `已选 ${count} 件` : "未选购菜品";
+  $("#checkout").disabled = count === 0;
+}
+
+$("#checkout").onclick = () => {
+  if (!MENU || !MENU.is_open) { notify("#notice", "门店休息中，暂不能下单", false); return; }
+  $("#panel").style.display = "flex";
+};
+$("#panel").onclick = e => { if (e.target.id === "panel") $("#panel").style.display = "none"; };
+$("#seg").querySelectorAll("div").forEach(el => el.onclick = () => {
+  PICKUP = el.dataset.v;
+  $("#seg").querySelectorAll("div").forEach(x => x.classList.toggle("on", x === el));
+});
+
+$("#submit-order").onclick = async () => {
+  const items = [...cart.entries()].map(([id, v]) => ({id, quantity: v.qty}));
+  if (!items.length) return;
+  $("#submit-order").disabled = true;
+  try {
+    const d = await api("/orders", {method: "POST", body: JSON.stringify({
+      items, note: $("#note").value.trim(), pickup_type: PICKUP,
+    })});
+    CURRENT_ORDER = d.id;
+    $("#panel").style.display = "none";
+    cart.clear(); renderCart();
+    showOrder(d);
+  } catch (e) {
+    notify("#panel-msg", e.message, false);
+  } finally {
+    $("#submit-order").disabled = false;
+  }
+};
+
+const STATUS_STEPS = ["placed", "paid", "cooking", "completed"];
+function showOrder(order) {
+  $("#menu-view").style.display = "none";
+  $("#order-view").style.display = "block";
+  $("#o-no").textContent = "订单号 " + (order.order_no || order.id);
+  const idx = Math.max(0, STATUS_STEPS.indexOf(order.status));
+  const items = order.items || [];
+  $("#o-card").innerHTML = `
+    <div class="big" style="color:var(--pri);margin-bottom:6px">${esc(order.status_label || order.status)}</div>
+    <div class="steps">${["已下单", "已支付", "制作中", "已完成"].map((t, i) => `<div class="${i <= idx ? "on" : ""}">${t}</div>`).join("")}</div>
+    <div style="margin-top:12px">${items.map(i => `<div class="row"><span>${esc(i.name)} × ${i.quantity}</span><span>￥${esc(i.subtotal)}</span></div>`).join("")}</div>
+    <div class="row"><span>合计</span><span style="color:var(--pri);font-weight:700">￥${esc(order.pay_amount)}</span></div>
+    ${order.table_no ? `<div class="row"><span>桌号</span><span>${esc(order.table_no)}</span></div>` : ""}`;
+  $("#o-pay").style.display = order.status === "placed" ? "block" : "none";
+  if (order.status === "placed") notify("#o-notice", "订单已提交，请完成支付后开始备餐", true);
+  else notify("#o-notice", "已支付，商家备餐中", true);
+  if (order.status !== "placed") $("#o-pay").style.display = "none";
+}
+
+$("#o-pay").onclick = async () => {
+  if (!CURRENT_ORDER) return;
+  $("#o-pay").disabled = true;
+  try {
+    const d = await api(`/orders/${CURRENT_ORDER}/pay`, {method: "POST"});
+    notify("#o-notice", "支付成功（演示环境为模拟支付）", true);
+    await refreshOrder();
+  } catch (e) {
+    notify("#o-notice", e.message, false);
+  } finally {
+    $("#o-pay").disabled = false;
+  }
+};
+
+async function refreshOrder() {
+  if (!CURRENT_ORDER) return;
+  try {
+    const o = await api(`/orders/${CURRENT_ORDER}`);
+    showOrder(o);
+  } catch (e) { /* 轮询失败静默 */ }
+}
+
+$("#o-back").onclick = () => {
+  CURRENT_ORDER = null;
+  $("#order-view").style.display = "none";
+  $("#menu-view").style.display = "block";
+  loadMenu();
+};
+
+loadMenu();
+setInterval(() => { if (CURRENT_ORDER) refreshOrder(); }, 15000);
+</script>
+</body>
+</html>

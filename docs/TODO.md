@@ -343,3 +343,21 @@
 - ✅ 敏感操作二次确认：`order.cancel` 必须 `confirm=true`（否则 400）；H5 `window.confirm`、
   原生小程序 `wx.showModal` 双端确认
 
+### 顾客端扫码点餐 / 云打印 / 微信登录 ✅
+
+- ✅ 顾客端 C 端 H5 `static/customer/index.html`（`/customer/?store_id=1&table_no=A08`）：
+  公开菜单（仅在售）→ 扫码会话 → 购物车下单（堂食/打包 + 备注）→ 订单状态轮询 → 模拟支付
+- ✅ `/api/v1/customer/*`：`/store`、`/menu`（公开）、`/session`（scope=customer 的 2h 会话令牌）、
+  `/orders`（服务端按菜单价重算金额，售罄/下架/门店休息拦截）、`/orders/{id}`、`/orders/{id}/pay`
+  （演示态，生产 501 待接微信/支付宝预支付与回调）；订单按会话 cid 归属校验，跨桌 404
+- ✅ 云打印骨架：`printers`（mock / custom + SN + 回传地址 + L4 密钥密文）与 `print_jobs`
+  （小票文本快照、状态、重试次数、最后错误）；`app/service/print_svc.py` 渲染 32 列小票并派发，
+  mock 直接置 printed，custom 按厂商回传地址 POST（失败落 last_error 可重打）
+- ✅ 门店端接口：`/miniapp/printers`（列表/建号/启停，仅 `printer:write`=店长）、
+  `/miniapp/orders/{id}/print`、`/miniapp/print-jobs`（店员 `print:write` 可用）；H5 新增「打印」页签、
+  订单卡「打印」按钮；审计 `printer.create/printer.status/print.receipt`
+- ✅ 微信小程序登录正式接入：`app/service/wechat_svc.py` 调 code2session（配置
+  `RA_WECHAT_MINI_APPID/SECRET`）；按 openid 绑定员工账号签令牌；生产未绑定 403、非生产自动建
+  演示店员；未配置凭据时非生产回落设备级令牌（保持演示体验）；`users.wechat_openid` 唯一约束
+- ⬜ 生产待补：真实云打印厂商联调（需 AppKey/SN）、微信/支付宝预支付与支付回调、C 端小程序包
+

@@ -87,7 +87,7 @@ class User(Base, TimestampMixin, TenantScopedMixin):
 
     __tablename__ = "users"
     __data_level_default__ = DataLevel.L2
-    __data_level__ = {"name": DataLevel.L3, "phone_enc": DataLevel.L4, "phone_mac": DataLevel.L3, "email": DataLevel.L3, "password_hash": DataLevel.L4, "totp_secret_enc": DataLevel.L4}
+    __data_level__ = {"name": DataLevel.L3, "phone_enc": DataLevel.L4, "phone_mac": DataLevel.L3, "email": DataLevel.L3, "password_hash": DataLevel.L4, "totp_secret_enc": DataLevel.L4, "wechat_openid": DataLevel.L3}
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     user_type: Mapped[str] = mapped_column(String(32), nullable=False, default="admin")
@@ -103,10 +103,13 @@ class User(Base, TimestampMixin, TenantScopedMixin):
         Boolean, nullable=False, default=False, server_default="false"
     )
     token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    # 微信小程序 openid（code2session 正式接入后绑定；店长可在员工管理里解绑/换绑）
+    wechat_openid: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "phone_mac", name="users_tenant_phone_key"),
+        UniqueConstraint("tenant_id", "wechat_openid", name="users_tenant_openid_key"),
         CheckConstraint("user_type IN ('admin','staff')", "users_user_type_check"),
         CheckConstraint("status IN ('active','disabled')", "users_status_check"),
     )
