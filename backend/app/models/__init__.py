@@ -33,6 +33,7 @@ from app.models.message import (
     Message,
     Session,
 )
+from app.models.payment import Payment
 from app.models.print import Printer, PrintJob
 from app.models.privacy import PrivacyRequest
 from app.models.quota import (
@@ -64,8 +65,8 @@ __all__ = [
     "DialogLog", "EncryptionKey", "ForecastAccuracy", "GuardrailAudit", "GuardrailRule",
     "IdempotencyKey", "Intent", "IntentRule", "Invoice", "KbChunk", "KbDocument",
     "KbImportBatch", "KbVersion", "LlmModel", "LlmRoute", "LlmUsageLog", "MenuItem",
-    "Message", "Order", "OrderItem", "PendingAction", "PlatformAccount", "PrintJob",
-    "Printer", "PrivacyRequest",
+    "Message", "Order", "OrderItem", "Payment", "PendingAction", "PlatformAccount",
+    "PrintJob", "Printer", "PrivacyRequest",
     "PromptTemplate",
     "QuotaUsage", "QuotaUsageDaily", "RateLimitCounter", "ReconciliationDiff",
     "RestockSuggestion", "Review", "ScheduledJobRun", "Script", "Session",

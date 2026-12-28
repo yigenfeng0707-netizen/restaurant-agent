@@ -110,6 +110,19 @@ class Settings(BaseSettings):
     # ---- 微信小程序（code2session 正式接入） ----
     wechat_mini_appid: str = ""
     wechat_mini_secret: str = ""
+    # ---- 微信支付 API v3（JSAPI） ----
+    wechat_pay_mchid: str = ""
+    wechat_pay_serial_no: str = ""            # 商户 API 证书序列号
+    wechat_pay_private_key: str = ""          # 商户 API 私钥 PEM（支持 \n 转义）
+    wechat_pay_api_v3_key: str = ""           # 32 位 APIv3 密钥（回调资源 AES-GCM 解密）
+    wechat_pay_platform_public_key: str = ""  # 微信支付平台公钥/证书（回调解密验签）
+    wechat_pay_notify_url: str = ""           # 支付结果回调地址（公网 HTTPS）
+    # ---- 支付宝当面付 ----
+    alipay_app_id: str = ""
+    alipay_private_key: str = ""              # 应用私钥 PEM
+    alipay_public_key: str = ""               # 支付宝公钥 PEM（回调验签）
+    alipay_gateway: str = "https://openapi.alipay.com/gateway.do"
+    alipay_notify_url: str = ""
 
     # ---- 美团 / 抖音（服务商模式） ----
     meituan_app_id: str = ""

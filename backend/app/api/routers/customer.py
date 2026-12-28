@@ -333,47 +333,48 @@ async def get_order(order_id: int, claims: Annotated[dict, Depends(customer_sess
     }
 
 
-@router.post("/orders/{order_id}/pay", summary="模拟支付（演示态；生产需接微信/支付宝预支付）")
-async def pay_order(order_id: int, claims: Annotated[dict, Depends(customer_session)]) -> dict:
-    from sqlalchemy import select
+@router.post("/orders/{order_id}/payment", summary="发起支付（微信 JSAPI / 支付宝当面付 / 演示 mock）")
+async def create_order_payment(
+    order_id: int,
+    body: dict,
+    claims: Annotated[dict, Depends(customer_session)],
+) -> dict:
+    from app.service.pay_svc import create_payment
 
-    from app.db.session import AsyncSessionFactory
-    from app.models.trade import Order
-    from app.service.audit_svc import write_audit
+    channel = str(body.get("channel") or "wechat")
+    order, _ = await _own_order(claims, order_id)
+    if order.status == "paid":
+        return {"status": "paid", "order_id": order.id, "channel": channel}
+    try:
+        return await create_payment(
+            order.id,
+            tenant_id=int(claims["tenant_id"]),
+            channel=channel,
+            # 微信 JSAPI 需要 payer.openid：小程序内支付时由服务端会话提供；H5 演示可从入参带入
+            openid=str(body.get("openid") or "") or None,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+
+
+@router.post("/orders/{order_id}/pay", summary="模拟支付（演示态；生产需接真实支付回调）")
+async def pay_order(order_id: int, claims: Annotated[dict, Depends(customer_session)]) -> dict:
+    from app.service.pay_svc import mock_pay
 
     if settings.is_prod:
         raise HTTPException(501, "生产支付需接入微信/支付宝预支付与回调，当前未配置")
 
     order, _ = await _own_order(claims, order_id)
-    if order.status == "paid":
-        return {"id": order.id, "status": "paid", "status_label": _STATUS_LABEL["paid"]}
-    if order.status != "placed":
-        raise HTTPException(409, f"当前状态 {_STATUS_LABEL.get(order.status, order.status)} 不可支付")
-
-    async with AsyncSessionFactory() as session:
-        row = (
-            await session.scalars(
-                select(Order).where(Order.id == order.id, Order.tenant_id == order.tenant_id)
-            )
-        ).first()
-        if row is None:
-            raise HTTPException(404, "订单不存在")
-        row.status = "paid"
-        row.paid_at = datetime.now(UTC)
-        await session.commit()
-
-    await write_audit(
-        action="order.pay",
-        resource="order",
-        actor_id=None,
-        actor_type="system",
-        tenant_id=int(claims["tenant_id"]),
-        resource_id=order.id,
-        detail={"order_no": order.order_no or order.platform_order_id, "result": "paid"},
-    )
+    try:
+        result = await mock_pay(order.id, tenant_id=int(claims["tenant_id"]))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     return {
-        "id": order_id,
+        "id": order.id,
         "status": "paid",
         "status_label": _STATUS_LABEL["paid"],
         "mock_pay": True,
+        "print": result.get("print"),
     }

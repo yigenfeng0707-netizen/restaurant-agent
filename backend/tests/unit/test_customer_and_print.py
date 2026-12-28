@@ -212,6 +212,240 @@ async def test_print_receipt_with_mock_printer(client, db_session, tenants):  # 
     assert stored and stored[0].attempts == 1
 
 
+async def test_mock_payment_records_payment_and_prints(client, db_session, tenants):  # type: ignore[no-untyped-def]
+    from app.models.payment import Payment
+    from app.models.print import PrintJob
+    from app.models.trade import Order
+    from sqlalchemy import select
+
+    await _seed_store(db_session, tenants["t1"].id)
+    beef, _, _ = await _seed_menu(db_session, tenants["t1"].id)
+    admin, _ = await _admin_headers(db_session, tenants)
+    assert (
+        await client.post(
+            "/api/v1/miniapp/printers",
+            json={"store_id": 1, "name": "前台小票机", "provider": "mock"},
+            headers=admin,
+        )
+    ).status_code == 200
+
+    session = await client.post("/api/v1/customer/session", json={"store_id": 1, "table_no": "B02"})
+    headers = {"X-Access-Token": session.json()["access_token"]}
+    order = (
+        await client.post(
+            "/api/v1/customer/orders",
+            json={"items": [{"id": beef.id, "quantity": 2}]},
+            headers=headers,
+        )
+    ).json()
+
+    # 未配置商户凭据 → 降级 mock，返回支付单号
+    payment = await client.post(
+        f"/api/v1/customer/orders/{order['id']}/payment",
+        json={"channel": "wechat"},
+        headers=headers,
+    )
+    assert payment.status_code == 200, payment.text
+    body = payment.json()
+    assert body["mock"] is True and body["amount"] == "56.00"
+    out_trade_no = body["out_trade_no"]
+
+    paid = await client.post(f"/api/v1/customer/orders/{order['id']}/pay", headers=headers)
+    assert paid.status_code == 200
+    assert paid.json()["status"] == "paid" and paid.json()["print"] == "printed"
+
+    row = (
+        await db_session.execute(select(Payment).where(Payment.out_trade_no == out_trade_no))
+    ).scalar_one()
+    assert row.status == "paid" and row.channel == "mock" and row.transaction_id
+    assert (
+        await db_session.execute(select(Order).where(Order.id == order["id"]))
+    ).scalar_one().status == "paid"
+    jobs = (
+        await db_session.execute(select(PrintJob).where(PrintJob.order_id == order["id"]))
+    ).scalars().all()
+    assert jobs and jobs[0].status == "printed"
+
+    # 幂等：重复模拟支付 / 重复 mock 回调都不重复生效
+    assert (
+        await client.post(f"/api/v1/customer/orders/{order['id']}/pay", headers=headers)
+    ).status_code == 200
+    replay = await client.post("/api/v1/pay/mock/notify", json={"out_trade_no": out_trade_no})
+    assert replay.status_code == 200 and replay.json()["duplicated"] is True
+
+
+async def test_wechat_notify_signature_and_replay(client, db_session, tenants, monkeypatch):  # type: ignore[no-untyped-def]
+    import base64
+    import json
+    import time
+
+    import app.service.pay_svc as pay_svc
+    from app.models.payment import Payment
+    from app.models.trade import Order
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    await _seed_store(db_session, tenants["t1"].id)
+    order = Order(
+        tenant_id=tenants["t1"].id, store_id=1, platform="扫码点餐",
+        platform_order_id="SC-WX-1", order_no="SC-WX-1", status="placed",
+        pay_amount=56, pickup_type="dine_in", placed_at=datetime.now(UTC),
+        raw={"cid": "c1", "table_no": "A01"},
+    )
+    db_session.add(order)
+    await db_session.flush()
+    payment = Payment(
+        tenant_id=tenants["t1"].id, store_id=1, order_id=order.id, channel="wechat",
+        out_trade_no="P-WX-NOTIFY-1", amount=56, status="created",
+    )
+    db_session.add(payment)
+    await db_session.commit()
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pub_pem = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode()
+    api_v3 = "0123456789abcdef0123456789abcdef"
+    monkeypatch.setattr(pay_svc.settings, "wechat_pay_platform_public_key", pub_pem)
+    monkeypatch.setattr(pay_svc.settings, "wechat_pay_api_v3_key", api_v3)
+
+    resource = {
+        "out_trade_no": "P-WX-NOTIFY-1",
+        "transaction_id": "4200000000201",
+        "trade_state": "SUCCESS",
+        "amount": {"total": 5600, "currency": "CNY"},
+    }
+    nonce = b"0123456789ab"
+    aad = b"transaction"
+    ciphertext = base64.b64encode(
+        AESGCM(api_v3.encode()).encrypt(nonce, json.dumps(resource).encode(), aad)
+    ).decode()
+    body = json.dumps(
+        {
+            "id": "evt-1",
+            "event_type": "TRANSACTION.SUCCESS",
+            "resource": {
+                "algorithm": "AEAD_AES_256_GCM",
+                "ciphertext": ciphertext,
+                "nonce": nonce.decode(),
+                "associated_data": aad.decode(),
+            },
+        }
+    )
+
+    def _headers(ts: str, nonce_str: str, payload: str) -> dict:
+        signature = base64.b64encode(
+            key.sign(f"{ts}\n{nonce_str}\n{payload}\n".encode(), padding.PKCS1v15(), hashes.SHA256())
+        ).decode()
+        return {
+            "Wechatpay-Timestamp": ts,
+            "Wechatpay-Nonce": nonce_str,
+            "Wechatpay-Signature": signature,
+            "Content-Type": "application/json",
+        }
+
+    ts = str(int(time.time()))
+    resp = await client.post(
+        "/api/v1/pay/wechat/notify", content=body.encode(), headers=_headers(ts, "n-1", body)
+    )
+    assert resp.status_code == 200 and resp.json()["code"] == "SUCCESS"
+
+    # 回调在独立会话落库：用原生 SQL 读取，绕开当前会话的身份映射快照
+    from sqlalchemy import text
+
+    row = (
+        await db_session.execute(
+            text("SELECT status, transaction_id FROM payments WHERE out_trade_no = :no"),
+            {"no": "P-WX-NOTIFY-1"},
+        )
+    ).first()
+    assert row is not None and row[0] == "paid" and row[1] == "4200000000201"
+    order_status = (
+        await db_session.execute(
+            text("SELECT status FROM orders WHERE id = :id"), {"id": order.id}
+        )
+    ).scalar_one()
+    assert order_status == "paid"
+
+    # 重放同一回调：仍 200，但不重复处理
+    replay = await client.post(
+        "/api/v1/pay/wechat/notify", content=body.encode(), headers=_headers(ts, "n-2", body)
+    )
+    assert replay.status_code == 200
+
+    # 篡改 body 后签名失效 → 400
+    bad = await client.post(
+        "/api/v1/pay/wechat/notify",
+        content=(body + " ").encode(),
+        headers=_headers(ts, "n-3", body),
+    )
+    assert bad.status_code == 400
+
+
+async def test_alipay_notify_signature(client, db_session, tenants, monkeypatch):  # type: ignore[no-untyped-def]
+    import base64
+
+    import app.service.pay_svc as pay_svc
+    from app.models.payment import Payment
+    from app.models.trade import Order
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+    await _seed_store(db_session, tenants["t1"].id)
+    order = Order(
+        tenant_id=tenants["t1"].id, store_id=1, platform="扫码点餐",
+        platform_order_id="SC-ALI-1", order_no="SC-ALI-1", status="placed",
+        pay_amount=30, pickup_type="dine_in", placed_at=datetime.now(UTC),
+        raw={"cid": "c2"},
+    )
+    db_session.add(order)
+    await db_session.flush()
+    db_session.add(
+        Payment(
+            tenant_id=tenants["t1"].id, store_id=1, order_id=order.id, channel="alipay",
+            out_trade_no="P-ALI-NOTIFY-1", amount=30, status="created",
+        )
+    )
+    await db_session.commit()
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pub_pem = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode()
+    monkeypatch.setattr(pay_svc.settings, "alipay_public_key", pub_pem)
+
+    payload = {
+        "app_id": "2021000000000001",
+        "out_trade_no": "P-ALI-NOTIFY-1",
+        "trade_no": "2026122922001",
+        "trade_status": "TRADE_SUCCESS",
+        "total_amount": "30.00",
+    }
+    content = "&".join(f"{k}={payload[k]}" for k in sorted(payload))
+    signature = base64.b64encode(
+        key.sign(content.encode(), padding.PKCS1v15(), hashes.SHA256())
+    ).decode()
+    form = {**payload, "sign_type": "RSA2", "sign": signature}
+
+    resp = await client.post("/api/v1/pay/alipay/notify", data=form)
+    assert resp.status_code == 200 and resp.text == "success"
+    from sqlalchemy import text
+
+    row = (
+        await db_session.execute(
+            text("SELECT status, transaction_id FROM payments WHERE out_trade_no = :no"),
+            {"no": "P-ALI-NOTIFY-1"},
+        )
+    ).first()
+    assert row is not None and row[0] == "paid" and row[1] == "2026122922001"
+
+    # 签名错误：拒绝并返回 failure，订单不被置为已支付
+    bad_form = {**form, "sign": "aW52YWxpZA=="}
+    bad = await client.post("/api/v1/pay/alipay/notify", data=bad_form)
+    assert bad.status_code == 400 and bad.text == "failure"
+
+
 async def test_wechat_code2session_login(client, db_session, tenants, monkeypatch):  # type: ignore[no-untyped-def]
     from app.models.tenant import User
     from sqlalchemy import select

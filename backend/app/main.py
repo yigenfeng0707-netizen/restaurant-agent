@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routers import customer, health, miniapp, ops
+from app.api.routers import customer, health, miniapp, ops, pay
 from app.api.routers.admin import analytics as admin_analytics
 from app.api.routers.admin import auth as admin_auth
 from app.api.routers.admin import business as admin_business
@@ -93,6 +93,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_analytics.router, prefix=api)
     app.include_router(miniapp.router, prefix=api)
     app.include_router(customer.router, prefix=api)
+    app.include_router(pay.router, prefix=api)
 
     @app.get("/", summary="根路径", response_model=None)
     async def root(request: Request) -> dict | RedirectResponse:

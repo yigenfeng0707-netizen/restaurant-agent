@@ -5917,12 +5917,100 @@
         }
       }
     },
+    "/api/v1/customer/orders/{order_id}/payment": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "发起支付（微信 JSAPI / 支付宝当面付 / 演示 mock）",
+        "operationId": "create_order_payment_api_v1_customer_orders__order_id__payment_post",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Create Order Payment Api V1 Customer Orders  Order Id  Payment Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/customer/orders/{order_id}/pay": {
       "post": {
         "tags": [
           "customer"
         ],
-        "summary": "模拟支付（演示态；生产需接微信/支付宝预支付）",
+        "summary": "模拟支付（演示态；生产需接真实支付回调）",
         "operationId": "pay_order_api_v1_customer_orders__order_id__pay_post",
         "parameters": [
           {
@@ -5976,6 +6064,89 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Pay Order Api V1 Customer Orders  Order Id  Pay Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pay/wechat/notify": {
+      "post": {
+        "tags": [
+          "pay"
+        ],
+        "summary": "微信支付结果回调",
+        "operationId": "wechat_notify_api_v1_pay_wechat_notify_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pay/alipay/notify": {
+      "post": {
+        "tags": [
+          "pay"
+        ],
+        "summary": "支付宝异步通知",
+        "operationId": "alipay_notify_api_v1_pay_alipay_notify_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pay/mock/notify": {
+      "post": {
+        "tags": [
+          "pay"
+        ],
+        "summary": "演示支付确认（非生产）",
+        "operationId": "mock_notify_api_v1_pay_mock_notify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Mock Notify Api V1 Pay Mock Notify Post"
                 }
               }
             }

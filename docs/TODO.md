@@ -359,5 +359,12 @@
 - ✅ 微信小程序登录正式接入：`app/service/wechat_svc.py` 调 code2session（配置
   `RA_WECHAT_MINI_APPID/SECRET`）；按 openid 绑定员工账号签令牌；生产未绑定 403、非生产自动建
   演示店员；未配置凭据时非生产回落设备级令牌（保持演示体验）；`users.wechat_openid` 唯一约束
-- ⬜ 生产待补：真实云打印厂商联调（需 AppKey/SN）、微信/支付宝预支付与支付回调、C 端小程序包
+- ✅ 真实支付对接：`payments`（out_trade_no 全局唯一，回调幂等）；
+  `/customer/orders/{id}/payment` 支持 wechat（API v3 JSAPI 下单 + 二次签名）/ alipay（当面付
+  precreate 返回 qr_code），未配置凭据时非生产降级 mock、生产报错；
+  公开回调 `/pay/wechat/notify`（平台公钥验签 + APIv3 AES-256-GCM 解密）、`/pay/alipay/notify`
+  （RSA2 验签，返回纯文本 success）、`/pay/mock/notify`（非生产）；
+  支付成功：订单置 paid + 审计 `order.pay` + **自动补打小票**；配置项 `RA_WECHAT_PAY_*` / `RA_ALIPAY_*`
+- ⬜ 生产待补：填商户号/证书/APIv3 密钥/公网 notify_url 做真实联调（需商户资质）；
+  C 端小程序内 JSAPI 需 openid（接口已支持传入，待小程序登录态串通）；真实云打印厂商 AppKey/SN
 
