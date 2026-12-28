@@ -18,6 +18,11 @@ label{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
 #login .sub{color:var(--muted);font-size:13px;margin-bottom:24px}
 /* 顶栏 */
 #top{display:none;position:sticky;top:0;background:var(--pri);color:#fff;padding:14px 16px;font-weight:600;z-index:3}
+#top #top-user{float:right;font-weight:400;font-size:12px;opacity:.9}
+/* 登录方式切换 */
+.lg-switch{display:flex;gap:8px;margin-bottom:18px}
+.lg-switch button{background:#eef1f8;color:var(--muted);padding:8px 14px;font-size:13px;border-radius:8px}
+.lg-switch button.on{background:var(--pri);color:#fff}
 /* 页签 */
 #tabs{display:none;position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);z-index:2}
 #tabs{display:flex;overflow-x:auto;-webkit-overflow-scrolling:touch}
@@ -56,19 +61,36 @@ th{color:var(--muted);font-weight:400}
 
 <div id="login">
   <h1>门店助手</h1>
-  <div class="sub">餐饮小门店智能体 · 门店端（演示登录）</div>
-  <label>登录码（演示环境任意非空字符串）</label>
-  <input id="lg-code" value="demo" placeholder="演示 code">
+  <div class="sub">餐饮小门店智能体 · 门店端</div>
+  <div class="lg-switch" id="lg-switch">
+    <button data-m="code" class="on">演示登录码</button>
+    <button data-m="pwd">账号口令</button>
+  </div>
+  <div id="lg-code-box">
+    <label>登录码（演示环境任意非空字符串）</label>
+    <input id="lg-code" value="demo" placeholder="演示 code">
+  </div>
+  <div id="lg-pwd-box" style="display:none">
+    <label>登录账号（手机号）</label>
+    <input id="lg-phone" placeholder="如 13800000000" autocomplete="username">
+    <label>口令</label>
+    <input id="lg-pwd" type="password" placeholder="初始口令或自设口令" autocomplete="current-password">
+    <div id="lg-new-box" style="display:none">
+      <label>首次登录需设置新口令（至少 12 位）</label>
+      <input id="lg-new" type="password" placeholder="新口令" autocomplete="new-password">
+    </div>
+  </div>
   <div id="lg-msg" class="msg"></div>
   <button id="lg-btn" style="margin-top:20px">进入门店</button>
 </div>
 
-<div id="top">门店助手</div>
+<div id="top">门店助手<span id="top-user"></span></div>
 <div id="tabs" style="display:flex">
   <div data-p="orders" class="on">订单</div>
   <div data-p="menu">菜品</div>
   <div data-p="insights">经营</div>
   <div data-p="reviews">评价</div>
+  <div data-p="staff">员工</div>
   <div data-p="dash">看板</div>
   <div data-p="brief">简报</div>
   <div data-p="forecast">备货</div>
@@ -80,6 +102,8 @@ th{color:var(--muted);font-weight:400}
 const API = "/api/v1/miniapp";
 let TOKEN = sessionStorage.getItem("ra_mini_token") || "";
 let STORE = Number(sessionStorage.getItem("ra_store") || 1);
+let ROLE = sessionStorage.getItem("ra_mini_role") || "";
+let NAME = sessionStorage.getItem("ra_mini_name") || "";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
@@ -90,30 +114,67 @@ async function api(path, opts = {}) {
   const resp = await fetch(API + path, {...opts, headers});
   if (resp.status === 401) { showLogin(); throw new Error("登录已过期"); }
   const data = await resp.json();
-  if (!resp.ok) throw new Error(data.detail || data.message || JSON.stringify(data));
+  if (!resp.ok) {
+    const err = new Error(data.detail || data.message || JSON.stringify(data));
+    err.status = resp.status;
+    throw err;
+  }
   return data;
 }
 function msg(sel, text, ok = false) { const el = $(sel); el.className = "msg " + (ok ? "ok" : "err"); el.textContent = text; }
 
 /* ---------- 登录 ---------- */
+let LOGIN_MODE = "code";
+document.querySelectorAll("#lg-switch button").forEach(b => (b.onclick = () => {
+  LOGIN_MODE = b.dataset.m;
+  document.querySelectorAll("#lg-switch button").forEach(x => x.classList.toggle("on", x === b));
+  $("#lg-code-box").style.display = LOGIN_MODE === "code" ? "block" : "none";
+  $("#lg-pwd-box").style.display = LOGIN_MODE === "pwd" ? "block" : "none";
+  $("#lg-msg").className = "msg";
+}));
+
 $("#lg-btn").onclick = async () => {
   try {
-    const r = await fetch(API + "/auth/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({code: $("#lg-code").value.trim() || "demo"})});
+    let path = "/auth/login", payload;
+    if (LOGIN_MODE === "code") {
+      payload = {code: $("#lg-code").value.trim() || "demo"};
+    } else {
+      path = "/auth/password-login";
+      payload = {phone: $("#lg-phone").value.trim(), password: $("#lg-pwd").value};
+      const np = $("#lg-new").value.trim();
+      if (np) payload.new_password = np;
+    }
+    const r = await fetch(API + path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "登录失败");
+    if (d.status === "password_change_required") {
+      // 首登强制改密：展示新口令输入框，连同初始口令一起重新提交
+      $("#lg-new-box").style.display = "block";
+      msg("#lg-msg", d.message || "首次登录请设置新口令");
+      return;
+    }
     TOKEN = d.access_token;
     STORE = (d.stores && d.stores[0] && d.stores[0].store_id) || 1;
+    ROLE = LOGIN_MODE === "code" ? "device" : (d.role || "tenant_staff");
+    NAME = LOGIN_MODE === "code" ? "设备演示" : ((d.user && d.user.name) || "");
     sessionStorage.setItem("ra_mini_token", TOKEN);
     sessionStorage.setItem("ra_store", STORE);
+    sessionStorage.setItem("ra_mini_role", ROLE);
+    sessionStorage.setItem("ra_mini_name", NAME);
     enter();
   } catch (e) { msg("#lg-msg", e.message); }
 };
 $("#lg-code").addEventListener("keydown", e => { if (e.key === "Enter") $("#lg-btn").click(); });
+$("#lg-pwd").addEventListener("keydown", e => { if (e.key === "Enter") $("#lg-btn").click(); });
 
+function roleLabel() {
+  return {tenant_admin: "店长", tenant_staff: "店员", device: "设备演示"}[ROLE] || "门店";
+}
 function showLogin() { $("#login").style.display = "block"; $("#top").style.display = "none"; $("#tabs").style.display = "none"; $("#body").style.display = "none"; }
 function enter() {
   $("#login").style.display = "none"; $("#top").style.display = "block";
   $("#tabs").style.display = "flex"; $("#body").style.display = "block";
+  $("#top-user").textContent = (NAME ? NAME + " · " : "") + roleLabel();
   nav("orders");
 }
 
@@ -121,7 +182,7 @@ function enter() {
 document.querySelectorAll("#tabs div").forEach(t => t.onclick = () => nav(t.dataset.p));
 function nav(p) {
   document.querySelectorAll("#tabs div").forEach(t => t.classList.toggle("on", t.dataset.p === p));
-  ({orders: pgOrders, menu: pgMenu, insights: pgInsights, reviews: pgReviews, dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
+  ({orders: pgOrders, menu: pgMenu, insights: pgInsights, reviews: pgReviews, staff: pgStaff, dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
 }
 
 /* ---------- 订单工作台 ---------- */
@@ -168,8 +229,14 @@ async function pgOrders() {
     } catch (e) { $("#o-out").textContent = e.message; }
   };
   const act = async (id, action) => {
+    const payload = {action};
+    // 退单为资金敏感操作：前端二次确认 + 后端 confirm=true 双保险
+    if (action === "cancel") {
+      if (!window.confirm("确认退单？退单不可撤销，将触发退款流程。")) return;
+      payload.confirm = true;
+    }
     try {
-      const d = await api(`/orders/${id}/transition`, {method: "POST", body: JSON.stringify({action})});
+      const d = await api(`/orders/${id}/transition`, {method: "POST", body: JSON.stringify(payload)});
       msg("#o-msg", `订单 #${id} 已${d.status_label}`, true);
       load();
     } catch (e) { msg("#o-msg", e.message); }
@@ -332,6 +399,92 @@ async function pgReviews() {
     } catch (e) { msg("#rv-msg", e.message); }
   };
   $("#rv-onlybad").onclick = () => { onlyBad = !onlyBad; $("#rv-onlybad").textContent = onlyBad ? "查看全部" : "只看差评"; load(); };
+  load();
+}
+
+/* ---------- 员工管理（仅店长） ---------- */
+async function pgStaff() {
+  $("#body").innerHTML = `
+    <div class="card">
+      <div class="bar">
+        <h3 style="margin:0">员工管理</h3>
+        <button id="st-add" style="width:auto;padding:6px 12px;font-size:12px">新建员工</button>
+      </div>
+      <div class="muted" style="margin-top:6px">员工用手机号 + 口令登录门店端；初始口令仅展示一次，首次登录强制改密。仅店长账号可管理。</div>
+      <div id="st-msg" class="msg"></div>
+      <div id="st-out" class="empty">加载中…</div>
+    </div>
+    <div class="card" id="st-form" style="display:none">
+      <h3>新建员工</h3>
+      <label>姓名</label><input id="st-name" placeholder="如 小王">
+      <label>登录账号（手机号 / 工号）</label><input id="st-phone" placeholder="如 13800001111">
+      <label>角色</label>
+      <select id="st-role"><option value="staff">店员</option><option value="admin">店长</option></select>
+      <div id="st-form-msg" class="msg"></div>
+      <button id="st-save" style="margin-top:10px">创建并生成初始口令</button>
+    </div>`;
+
+  const load = async () => {
+    try {
+      const d = await api("/staff");
+      const items = d.items || [];
+      $("#st-out").className = "";
+      $("#st-out").innerHTML = items.length
+        ? items.map(u => `<div class="order">
+            <div>
+              <div class="no">${esc(u.name)} <span class="tag ${u.role === "admin" ? "ok" : ""}">${esc(u.role_label)}</span>
+                <span class="tag ${u.status === "active" ? "" : "bad"}">${u.status === "active" ? "在职" : "已停用"}</span>
+                ${u.must_change_password ? '<span class="tag bad">待改密</span>' : ""}
+                ${u.id === d.current_user_id ? '<span class="tag">本人</span>' : ""}</div>
+              <div class="muted">${esc(u.phone_masked)} · ${u.last_login_at ? "上次登录 " + esc(u.last_login_at.replace("T", " ").slice(5, 16)) : "从未登录"}</div>
+            </div>
+            <div class="ops">
+              <button class="ghost" data-id="${u.id}" data-act="reset">重置口令</button>
+              ${u.id === d.current_user_id ? "" : `<button class="${u.status === "active" ? "sub" : ""}" data-id="${u.id}" data-act="toggle" data-status="${u.status === "active" ? "disabled" : "active"}">${u.status === "active" ? "停用" : "启用"}</button>`}
+            </div>
+          </div>`).join("")
+        : "暂无员工";
+      $("#st-out").querySelectorAll("button").forEach(b => (b.onclick = () => {
+        const id = b.dataset.id;
+        if (b.dataset.act === "reset") {
+          if (!window.confirm("确认重置该员工口令？重置后其当前登录立即失效。")) return;
+          run(() => api(`/staff/${id}/reset-password`, {method: "POST"}), "已重置，一次性初始口令：");
+        } else {
+          const status = b.dataset.status;
+          if (!window.confirm(status === "disabled" ? "确认停用该员工？其登录将立即失效。" : "确认启用该员工？")) return;
+          run(() => api(`/staff/${id}/status`, {method: "POST", body: JSON.stringify({status})}), "已更新状态");
+        }
+      }));
+    } catch (e) {
+      $("#st-out").className = "msg err";
+      $("#st-out").textContent = e.status === 403
+        ? "仅店长账号可管理员工，请用「账号口令登录」以店长身份进入"
+        : e.message;
+    }
+  };
+  const run = async (fn, okText) => {
+    try {
+      const d = await fn();
+      msg("#st-msg", okText + (d.initial_password ? d.initial_password + "（仅显示一次，请转交员工）" : ""), true);
+      load();
+    } catch (e) { msg("#st-msg", e.status === 403 ? "仅店长账号可执行该操作" : e.message); }
+  };
+
+  $("#st-add").onclick = () => {
+    const box = $("#st-form");
+    box.style.display = box.style.display === "none" ? "block" : "none";
+  };
+  $("#st-save").onclick = async () => {
+    try {
+      const d = await api("/staff", {method: "POST", body: JSON.stringify({
+        name: $("#st-name").value.trim(), phone: $("#st-phone").value.trim(), role: $("#st-role").value,
+      })});
+      $("#st-form").style.display = "none";
+      $("#st-name").value = ""; $("#st-phone").value = "";
+      msg("#st-msg", `已创建 ${d.name}，一次性初始口令：${d.initial_password}（仅显示一次）`, true);
+      load();
+    } catch (e) { msg("#st-form-msg", e.status === 403 ? "仅店长账号可新建员工" : e.message); }
+  };
   load();
 }
 

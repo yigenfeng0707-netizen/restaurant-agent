@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import secrets
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.deps import Principal, require_perm
+from app.api.deps import Principal, get_current_principal, require_perm, require_tenant_id
 from app.config import get_settings
 from app.core.security import create_access_token
 
@@ -33,6 +35,188 @@ async def login(body: dict) -> dict:
         f"mini:{code[:8]}", claims={"tenant_id": tenant_id, "role": "tenant_staff", "scope": "tenant_miniapp"}
     )
     return {"access_token": token, "merchant_id": tenant_id, "stores": [{"store_id": store_id, "name": "示例门店"}]}
+
+
+# ---------- 账号口令登录 / 改密（店长与店员） ----------
+
+# 初始口令字符集：去掉易混淆的 0/O/1/l/I
+_INITIAL_PWD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+_INITIAL_PWD_LEN = 12
+
+
+def _gen_initial_password() -> str:
+    return "".join(secrets.choice(_INITIAL_PWD_ALPHABET) for _ in range(_INITIAL_PWD_LEN))
+
+
+def _mask_phone(phone: str | None) -> str:
+    value = (phone or "").strip()
+    if len(value) < 7:
+        return "****"
+    return f"{value[:3]}****{value[-4:]}"
+
+
+def _role_of(user) -> str:  # type: ignore[no-untyped-def]
+    return "tenant_admin" if user.user_type == "admin" else "tenant_staff"
+
+
+def _login_fail_key(phone: str) -> str:
+    digest = hashlib.sha256(phone.strip().lower().encode("utf-8")).hexdigest()[:24]
+    return f"ra:mini:login:fails:{digest}"
+
+
+def _issue_miniapp_token(user) -> str:  # type: ignore[no-untyped-def]
+    return create_access_token(
+        str(user.id),
+        claims={
+            "tenant_id": user.tenant_id,
+            "role": _role_of(user),
+            "scope": "admin",
+            "tv": int(user.token_version or 1),
+        },
+    )
+
+
+@router.post("/auth/password-login", summary="账号口令登录（店长/店员；首登强制改密）")
+async def password_login(body: dict) -> dict:
+    """手机号 + 口令登录门店端；首次登录必须同时提交 new_password 更换初始口令。
+
+    说明：设备码登录（/auth/login）只拿到 tenant_miniapp 设备令牌；账号口令登录
+    按账号实际 user_type 签发角色（店长 tenant_admin / 店员 tenant_staff）。
+    """
+    from sqlalchemy import select
+
+    from app.api.routers.admin.auth import DUMMY_PASSWORD_HASH
+    from app.core.redis import get_redis
+    from app.core.security import hash_password, verify_password
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.tenant import Store, User
+    from app.service.audit_svc import write_audit
+
+    phone = str(body.get("phone") or "").strip()
+    password = str(body.get("password") or "")
+    new_password = str(body.get("new_password") or "")
+    if not phone or not password:
+        raise HTTPException(400, "请输入账号与口令")
+
+    redis = get_redis()
+    fail_key = _login_fail_key(phone)
+    if int(await redis.get(fail_key) or 0) >= settings.login_max_fails_per_account:
+        raise HTTPException(429, "连续登录失败过多，请稍后再试")
+
+    async def _record_fail() -> None:
+        await redis.incr(fail_key)
+        await redis.expire(fail_key, settings.login_lock_seconds)
+
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            user = (
+                await session.scalars(
+                    select(User).where(User.phone_mac == phone).order_by(User.id).limit(1)
+                )
+            ).first()
+            # 账号不存在也跑一次 PBKDF2，避免响应时间泄露账号是否存在
+            password_ok = verify_password(
+                password, user.password_hash if user is not None else DUMMY_PASSWORD_HASH
+            )
+            if user is None or not password_ok:
+                await _record_fail()
+                raise HTTPException(401, "账号或口令错误")
+            if user.status != "active":
+                raise HTTPException(401, "账号不可用")
+            if user.must_change_password:
+                if not new_password:
+                    return {
+                        "status": "password_change_required",
+                        "message": "首次登录请设置新口令（至少 "
+                        f"{settings.password_min_length} 位），与初始口令一并提交",
+                    }
+                if len(new_password) < settings.password_min_length:
+                    raise HTTPException(
+                        400, f"新口令长度至少 {settings.password_min_length} 位"
+                    )
+                if new_password == password:
+                    raise HTTPException(400, "新口令不得与初始口令相同")
+                user.password_hash = hash_password(new_password)
+                user.must_change_password = False
+                # 改密后旧令牌（若有）立即失效
+                user.token_version = int(user.token_version or 1) + 1
+            user.last_login_at = datetime.now(UTC)
+            await session.commit()
+            await redis.delete(fail_key)
+            store_rows = (
+                await session.scalars(
+                    select(Store).where(Store.tenant_id == user.tenant_id).order_by(Store.id)
+                )
+            ).all()
+            token = _issue_miniapp_token(user)
+            result = {
+                "access_token": token,
+                "token_type": "bearer",
+                "role": _role_of(user),
+                "user": {"id": user.id, "name": user.name, "phone_masked": _mask_phone(user.phone_mac)},
+                "stores": [{"store_id": s.id, "name": s.name} for s in store_rows],
+            }
+            user_id, tenant_id = user.id, user.tenant_id
+
+    await write_audit(
+        action="auth.login",
+        resource="user",
+        actor_id=user_id,
+        actor_type="user",
+        tenant_id=tenant_id,
+        resource_id=user_id,
+        detail={"reason": "miniapp_password"},
+    )
+    return result
+
+
+@router.post("/auth/change-password", summary="修改口令（校验旧口令，签发新令牌）")
+async def change_password(
+    body: dict,
+    principal: Annotated[Principal, Depends(get_current_principal)],
+) -> dict:
+    from app.core.security import hash_password, verify_password
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.tenant import User
+    from app.service.audit_svc import write_audit
+
+    if principal.scope == "tenant_miniapp" or principal.user_id <= 0:
+        raise HTTPException(400, "设备码登录不支持改密，请改用账号口令登录")
+    old_password = str(body.get("old_password") or "")
+    new_password = str(body.get("new_password") or "")
+    if not old_password or not new_password:
+        raise HTTPException(400, "旧口令与新口令必填")
+    if len(new_password) < settings.password_min_length:
+        raise HTTPException(400, f"新口令长度至少 {settings.password_min_length} 位")
+    if new_password == old_password:
+        raise HTTPException(400, "新口令不得与旧口令相同")
+
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            user = await session.get(User, principal.user_id)
+            if user is None or user.status != "active":
+                raise HTTPException(401, "账号不可用")
+            if not verify_password(old_password, user.password_hash):
+                raise HTTPException(400, "旧口令不正确")
+            user.password_hash = hash_password(new_password)
+            user.must_change_password = False
+            user.token_version = int(user.token_version or 1) + 1
+            await session.commit()
+            token = _issue_miniapp_token(user)
+            tenant_id = user.tenant_id
+
+    await write_audit(
+        action="auth.password_change",
+        resource="user",
+        actor_id=principal.user_id,
+        actor_type="user",
+        tenant_id=tenant_id,
+        resource_id=principal.user_id,
+        detail={"reason": "miniapp_change"},
+    )
+    return {"access_token": token, "token_type": "bearer", "status": "password_changed"}
 
 
 @router.get("/dashboard", summary="门店看板（当日）")
@@ -290,6 +474,9 @@ async def transition_order(
     rule = _ORDER_TRANSITIONS.get(action)
     if rule is None:
         raise HTTPException(400, f"不支持的动作：{action or '空'}")
+    # 退单是不可逆的资金敏感操作：必须显式二次确认，避免误触
+    if action == "cancel" and body.get("confirm") is not True:
+        raise HTTPException(400, "退单需二次确认（confirm=true）")
     allowed_from, target = rule
 
     async with AsyncSessionFactory() as session:
@@ -661,5 +848,196 @@ async def reply_review(
         await session.commit()
 
     return {"id": review_id, "reply_status": review.reply_status}
+
+
+# ---------- 员工管理（仅店长：staff:read / staff:write） ----------
+
+
+def _staff_item(user) -> dict:  # type: ignore[no-untyped-def]
+    # 注意：响应键不能叫 phone——全局脱敏中间件会把已打码值再打一次成 "***"
+    return {
+        "id": user.id,
+        "name": user.name,
+        "phone_masked": _mask_phone(user.phone_mac),
+        "role": "admin" if user.user_type == "admin" else "staff",
+        "role_label": "店长" if user.user_type == "admin" else "店员",
+        "status": user.status,
+        "must_change_password": bool(user.must_change_password),
+        "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+    }
+
+
+@router.get("/staff", summary="员工列表（店长）")
+async def list_staff(
+    principal: Annotated[Principal, Depends(require_perm("staff:read"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.tenant import User
+
+    tenant_id = require_tenant_id(principal)
+    async with AsyncSessionFactory() as session:
+        rows = (
+            await session.scalars(
+                select(User).where(User.tenant_id == tenant_id).order_by(User.id)
+            )
+        ).all()
+    return {
+        "items": [_staff_item(u) for u in rows],
+        "total": len(rows),
+        "current_user_id": principal.user_id,
+    }
+
+
+@router.post("/staff", summary="新建员工账号（一次性初始口令，首登强制改密）")
+async def create_staff(
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("staff:write"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.core.crypto import encrypt_field
+    from app.core.security import hash_password
+    from app.db.session import AsyncSessionFactory
+    from app.models.tenant import User
+    from app.service.audit_svc import write_audit
+
+    tenant_id = require_tenant_id(principal)
+    name = str(body.get("name") or "").strip()
+    phone = str(body.get("phone") or "").strip()
+    role = str(body.get("role") or "staff").strip()
+    if not (1 <= len(name) <= 64):
+        raise HTTPException(400, "姓名必填（不超过 64 字）")
+    if not (3 <= len(phone) <= 64):
+        raise HTTPException(400, "登录账号（手机号）必填")
+    if role not in {"staff", "admin"}:
+        raise HTTPException(400, "角色仅支持 staff / admin")
+
+    initial_password = _gen_initial_password()
+    async with AsyncSessionFactory() as session:
+        exists = (
+            await session.scalars(
+                select(User.id).where(User.tenant_id == tenant_id, User.phone_mac == phone)
+            )
+        ).first()
+        if exists is not None:
+            raise HTTPException(409, "该登录账号已存在")
+        user = User(
+            tenant_id=tenant_id,
+            user_type=role,
+            name=name,
+            phone_mac=phone,
+            phone_enc=encrypt_field(phone),
+            password_hash=hash_password(initial_password),
+            status="active",
+            must_change_password=True,
+            token_version=1,
+        )
+        session.add(user)
+        await session.flush()
+        await write_audit(
+            action="staff.create",
+            resource="user",
+            actor_id=principal.user_id or None,
+            actor_type="user",
+            tenant_id=tenant_id,
+            resource_id=user.id,
+            detail={"role": role, "purpose": "staff_create"},
+            session=session,
+        )
+        await session.commit()
+        result = _staff_item(user)
+        # login_account 是店长自己录入的账号，需原样回显以便转交；initial_password 仅此一次
+        result.update({"login_account": phone, "initial_password": initial_password})
+
+    return result
+
+
+@router.post("/staff/{staff_id}/reset-password", summary="重置员工口令（返回一次性初始口令）")
+async def reset_staff_password(
+    staff_id: int,
+    principal: Annotated[Principal, Depends(require_perm("staff:write"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.core.security import hash_password
+    from app.db.session import AsyncSessionFactory
+    from app.models.tenant import User
+    from app.service.audit_svc import write_audit
+
+    tenant_id = require_tenant_id(principal)
+    initial_password = _gen_initial_password()
+    async with AsyncSessionFactory() as session:
+        user = (
+            await session.scalars(
+                select(User).where(User.id == staff_id, User.tenant_id == tenant_id)
+            )
+        ).first()
+        if user is None:
+            raise HTTPException(404, "员工不存在")
+        user.password_hash = hash_password(initial_password)
+        user.must_change_password = True
+        # 旧令牌立即失效，强制用新口令重新登录
+        user.token_version = int(user.token_version or 1) + 1
+        await write_audit(
+            action="staff.reset_password",
+            resource="user",
+            actor_id=principal.user_id or None,
+            actor_type="user",
+            tenant_id=tenant_id,
+            resource_id=user.id,
+            detail={"purpose": "staff_reset"},
+            session=session,
+        )
+        await session.commit()
+
+    return {"id": staff_id, "initial_password": initial_password, "must_change_password": True}
+
+
+@router.post("/staff/{staff_id}/status", summary="启用/停用员工账号（停用即踢下线）")
+async def set_staff_status(
+    staff_id: int,
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("staff:write"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.tenant import User
+    from app.service.audit_svc import write_audit
+
+    target = str(body.get("status") or "")
+    if target not in {"active", "disabled"}:
+        raise HTTPException(400, "状态仅支持 active / disabled")
+    if int(staff_id) == int(principal.user_id) and target == "disabled":
+        raise HTTPException(400, "不能停用当前登录账号")
+
+    tenant_id = require_tenant_id(principal)
+    async with AsyncSessionFactory() as session:
+        user = (
+            await session.scalars(
+                select(User).where(User.id == staff_id, User.tenant_id == tenant_id)
+            )
+        ).first()
+        if user is None:
+            raise HTTPException(404, "员工不存在")
+        before = user.status
+        user.status = target
+        if target == "disabled":
+            user.token_version = int(user.token_version or 1) + 1
+        await write_audit(
+            action="staff.status",
+            resource="user",
+            actor_id=principal.user_id or None,
+            actor_type="user",
+            tenant_id=tenant_id,
+            resource_id=user.id,
+            detail={"field": "status", "before": before, "after": target},
+            session=session,
+        )
+        await session.commit()
+
+    return {"id": staff_id, "status": target}
 
 

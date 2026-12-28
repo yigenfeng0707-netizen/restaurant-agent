@@ -58,6 +58,8 @@ PERMISSIONS = {
         "order:write",
         "menu:write",
         "store:write",
+        "staff:read",
+        "staff:write",
     },
     "tenant_staff": {
         "ticket:read", "session:read", "kb:read", "order:read", "order:write",

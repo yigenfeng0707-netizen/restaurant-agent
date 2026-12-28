@@ -70,8 +70,25 @@ Page({
   doAction(e) {
     const id = e.currentTarget.dataset.id;
     const action = e.currentTarget.dataset.action;
+    if (action === "cancel") {
+      // 退单为资金敏感操作：二次确认后再提交 confirm=true
+      wx.showModal({
+        title: "确认退单",
+        content: "退单不可撤销，将触发退款流程。",
+        confirmText: "退单",
+        confirmColor: "#d64545",
+        success: (res) => {
+          if (res.confirm) this.runAction(id, action);
+        },
+      });
+      return;
+    }
+    this.runAction(id, action);
+  },
+
+  runAction(id, action) {
     api
-      .transition(id, action)
+      .transition(id, action, action === "cancel")
       .then((r) => {
         this.setData({ hint: "订单 #" + id + " 已" + r.status_label });
         this.load();

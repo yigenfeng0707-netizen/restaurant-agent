@@ -326,3 +326,20 @@
 - ⬜ 顾客端（C 端）页面与服务端 code2session 正式接入（当前仅微信消息回调，无 C 端 UI）
 - ⬜ 生产侧：平台角色账号初始化（platform_ops/platform_founder）与首登改密演练
 
+### 门店端 P1：经营下钻 / 评价 / 员工分权 ✅
+
+- ✅ 经营下钻 `/miniapp/insights`（时段/热销 TOP10/渠道/退单/近 N 天趋势，H5「经营」页）
+- ✅ 评价工作台 `/miniapp/reviews` + `/reviews/{id}/reply`（差评优先、回复/忽略、待处理角标）
+- ✅ 员工分权（店长建号 → 首登强制改密 → 重置/停用）：
+  - `/miniapp/staff`（列表，手机号打码）、`POST /miniapp/staff`（一次性初始口令 +
+    `must_change_password`）、`/staff/{id}/reset-password`（旧令牌立即失效）、
+    `/staff/{id}/status`（停用即踢下线、禁止停用自己）；全部写审计（不含口令明文）
+  - 新增权限 `staff:read` / `staff:write` 仅授予 `tenant_admin`；设备码令牌（tenant_miniapp）
+    与店员账号均 403，形成「设备演示 / 店员 / 店长」三级权限演示
+  - `/miniapp/auth/password-login`（手机号 + 口令，首登须同时提交 `new_password`，否则只返回
+    `password_change_required` 不下发令牌）、`/miniapp/auth/change-password`（校验旧口令并换签）；
+    令牌按账号实际角色签发（tenant_admin / tenant_staff），响应键用 `phone_masked`
+    规避全局脱敏中间件二次打码
+- ✅ 敏感操作二次确认：`order.cancel` 必须 `confirm=true`（否则 400）；H5 `window.confirm`、
+  原生小程序 `wx.showModal` 双端确认
+

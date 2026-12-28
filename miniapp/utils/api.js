@@ -65,10 +65,10 @@ const api = {
       "/api/v1/miniapp/orders?store_id=" + storeId + (status ? "&status=" + status : "")
     );
   },
-  transition: function (orderId, action) {
+  transition: function (orderId, action, confirm) {
     return request("/api/v1/miniapp/orders/" + orderId + "/transition", {
       method: "POST",
-      data: { action: action },
+      data: confirm ? { action: action, confirm: true } : { action: action },
     });
   },
   menu: function (storeId) {
