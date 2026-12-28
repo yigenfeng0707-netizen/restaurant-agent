@@ -1,0 +1,54 @@
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 9px;
+  background: #d64545;
+  color: #fff;
+  font-size: 11px;
+}
+
+.no {
+  font-size: 14px;
+  color: #f0a020;
+}
+
+.content {
+  margin: 8px 0;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mini {
+  flex: 1;
+  height: 32px;
+  line-height: 32px;
+  font-size: 13px;
+  padding: 0;
+  margin: 0;
+}
+
+.mini.sub {
+  background: #fff;
+  color: #d64545;
+  border: 1px solid #d64545;
+}

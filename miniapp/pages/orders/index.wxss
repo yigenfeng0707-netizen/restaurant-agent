@@ -66,3 +66,12 @@
   color: #d64545;
   border: 1px solid #d64545;
 }
+
+.links {
+  margin-top: 8px;
+}
+
+.link {
+  color: #4f6ef2;
+  font-size: 12px;
+}

@@ -63,6 +63,10 @@ Page({
     this.setData({ filter: e.currentTarget.dataset.v }, () => this.load());
   },
 
+  goReviews() {
+    wx.navigateTo({ url: "/pages/reviews/index" });
+  },
+
   doAction(e) {
     const id = e.currentTarget.dataset.id;
     const action = e.currentTarget.dataset.action;

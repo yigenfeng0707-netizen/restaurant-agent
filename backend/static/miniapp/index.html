@@ -20,7 +20,8 @@ label{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
 #top{display:none;position:sticky;top:0;background:var(--pri);color:#fff;padding:14px 16px;font-weight:600;z-index:3}
 /* 页签 */
 #tabs{display:none;position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);z-index:2}
-#tabs div{flex:1;text-align:center;padding:11px 0;font-size:12px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
+#tabs{display:flex;overflow-x:auto;-webkit-overflow-scrolling:touch}
+#tabs div{flex:0 0 auto;padding:11px 10px;font-size:12px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
 #tabs div.on{color:var(--pri);border-bottom-color:var(--pri);font-weight:600}
 #tabs{display:none}
 #body{padding:14px}
@@ -66,6 +67,8 @@ th{color:var(--muted);font-weight:400}
 <div id="tabs" style="display:flex">
   <div data-p="orders" class="on">订单</div>
   <div data-p="menu">菜品</div>
+  <div data-p="insights">经营</div>
+  <div data-p="reviews">评价</div>
   <div data-p="dash">看板</div>
   <div data-p="brief">简报</div>
   <div data-p="forecast">备货</div>
@@ -118,7 +121,7 @@ function enter() {
 document.querySelectorAll("#tabs div").forEach(t => t.onclick = () => nav(t.dataset.p));
 function nav(p) {
   document.querySelectorAll("#tabs div").forEach(t => t.classList.toggle("on", t.dataset.p === p));
-  ({orders: pgOrders, menu: pgMenu, dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
+  ({orders: pgOrders, menu: pgMenu, insights: pgInsights, reviews: pgReviews, dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
 }
 
 /* ---------- 订单工作台 ---------- */
@@ -219,6 +222,116 @@ async function pgMenu() {
       }));
     } catch (e) { $("#mn-out").textContent = e.message; }
   };
+  load();
+}
+
+/* ---------- 经营下钻 ---------- */
+function barRow(label, value, max, suffix) {
+  const pct = max > 0 ? Math.round((value / max) * 100) : 0;
+  return `<div style="margin:7px 0">
+    <div style="display:flex;justify-content:space-between;font-size:12px"><span>${esc(label)}</span><span class="muted">${esc(value)}${suffix || ""}</span></div>
+    <div style="height:6px;background:#eef1f8;border-radius:3px;margin-top:3px"><div style="height:6px;width:${pct}%;background:#4f6ef2;border-radius:3px"></div></div>
+  </div>`;
+}
+
+async function pgInsights() {
+  $("#body").innerHTML = `
+    <div class="card"><h3>近 7 天趋势</h3><div id="i-trend" class="empty">加载中…</div></div>
+    <div class="card"><h3>时段分布</h3><div id="i-hour" class="empty">—</div></div>
+    <div class="card"><h3>热销菜品 TOP10</h3><div id="i-dish" class="empty">—</div></div>
+    <div class="card"><h3>渠道构成</h3><div id="i-chan" class="empty">—</div></div>
+    <div class="card"><h3>退单/退款</h3><div id="i-refund" class="empty">—</div></div>`;
+  try {
+    const d = await api(`/insights?store_id=${STORE}&days=7`);
+    const trend = d.trend || [];
+    const maxRev = Math.max(1, ...trend.map(t => t.revenue));
+    $("#i-trend").className = "";
+    $("#i-trend").innerHTML = trend.length
+      ? trend.map(t => barRow(t.date.slice(5) + " · " + t.orders + "单", Math.round(t.revenue), maxRev, " 元")).join("")
+      : "暂无数据";
+
+    const hours = d.hourly || [];
+    const maxH = Math.max(1, ...hours.map(h => h.orders));
+    $("#i-hour").className = "";
+    $("#i-hour").innerHTML = hours.length
+      ? hours.map(h => barRow(h.hour + " 点", h.orders, maxH, " 单")).join("")
+      : "暂无数据";
+
+    const dishes = d.top_dishes || [];
+    $("#i-dish").className = "";
+    $("#i-dish").innerHTML = dishes.length
+      ? dishes.map((x, i) => `<div class="order"><div class="no">${i + 1}. ${esc(x.name)}</div><div class="muted">${x.qty} 份 · ￥${Math.round(x.revenue)}</div></div>`).join("")
+      : "暂无数据";
+
+    const chans = d.channels || [];
+    const maxC = Math.max(1, ...chans.map(c => c.orders));
+    $("#i-chan").className = "";
+    $("#i-chan").innerHTML = chans.length
+      ? chans.map(c => barRow(c.platform, c.orders, maxC, " 单")).join("")
+      : "暂无数据";
+
+    const r = d.refunds || {count: 0, amount: 0, recent: []};
+    $("#i-refund").className = "";
+    $("#i-refund").innerHTML = `<div class="muted">近 7 天退单 ${r.count} 笔，金额 ￥${Math.round(r.amount)}</div>` +
+      (r.recent || []).map(o => `<div class="order"><div class="no">#${esc(o.order_no || o.id)}</div><div class="muted">￥${esc(o.amount)} · ${esc((o.placed_at || "").replace("T", " ").slice(5, 16))}</div></div>`).join("");
+  } catch (e) {
+    $("#i-trend").className = "msg";
+    $("#i-trend").textContent = e.message;
+  }
+}
+
+/* ---------- 评价工作台 ---------- */
+async function pgReviews() {
+  $("#body").innerHTML = `
+    <div class="card">
+      <div class="bar"><h3 style="margin:0">评价 <span id="rv-badge" class="badge" style="display:none">0</span></h3>
+      <button id="rv-onlybad" class="ghost" style="width:auto;padding:6px 12px;font-size:12px">只看差评</button></div>
+      <div id="rv-msg" class="msg"></div>
+    </div>
+    <div id="rv-out" class="empty">加载中…</div>`;
+  let onlyBad = false;
+  const load = async () => {
+    try {
+      const d = await api(`/reviews?store_id=${STORE}${onlyBad ? "&only_bad=true" : ""}`);
+      const items = d.items || [];
+      const badge = $("#rv-badge");
+      badge.textContent = d.pending_bad || 0;
+      badge.style.display = d.pending_bad ? "inline-block" : "none";
+      $("#rv-out").className = "";
+      $("#rv-out").innerHTML = items.length
+        ? items.map(r => `<div class="card">
+            <div class="row"><div class="no">${"★".repeat(r.rating)}${"☆".repeat(5 - r.rating)} <span class="tag ${r.is_bad ? "bad" : "ok"}">${r.is_bad ? "差评" : "好评"}</span></div>
+            <div class="muted">${esc(r.platform)} · ${esc((r.synced_at || "").replace("T", " ").slice(5, 16))}</div></div>
+            <div style="margin:8px 0;font-size:13px">${esc(r.content || "（无文字评价）")}</div>
+            ${r.reply_status === "replied" ? `<div class="muted">已回复：${esc(r.reply_content || "")}</div>` : ""}
+            ${r.reply_status === "ignored" ? `<div class="muted">已忽略</div>` : ""}
+            ${r.reply_status === "pending" ? `<div class="ops" style="display:flex;gap:6px">
+              <button data-id="${r.id}" data-act="open" class="ghost" style="width:auto;padding:6px 12px;font-size:12px">回复</button>
+              <button data-id="${r.id}" data-act="ignore" class="sub" style="width:auto;padding:6px 12px;font-size:12px">忽略</button></div>
+              <div id="box-${r.id}" style="display:none;margin-top:8px">
+                <textarea id="ta-${r.id}" rows="2" placeholder="回复内容，顾客可见" style="width:100%;border:1px solid #e8eaf1;border-radius:8px;padding:8px;font-size:13px"></textarea>
+                <button data-id="${r.id}" data-act="send" style="width:auto;padding:6px 14px;font-size:12px;margin-top:6px">提交回复</button>
+              </div>` : ""}
+          </div>`).join("")
+        : "暂无评价";
+      $("#rv-out").querySelectorAll("button").forEach(b => (b.onclick = () => {
+        const id = b.dataset.id, act = b.dataset.act;
+        if (act === "open") { $(`#box-${id}`).style.display = "block"; return; }
+        if (act === "ignore") return handle(id, {action: "ignore"});
+        const content = ($(`#ta-${id}`).value || "").trim();
+        if (content.length < 2) return msg("#rv-msg", "回复内容过短");
+        handle(id, {action: "reply", content});
+      }));
+    } catch (e) { $("#rv-out").className = "msg"; $("#rv-out").textContent = e.message; }
+  };
+  const handle = async (id, payload) => {
+    try {
+      await api(`/reviews/${id}/reply`, {method: "POST", body: JSON.stringify(payload)});
+      msg("#rv-msg", payload.action === "ignore" ? "已忽略" : "已回复", true);
+      load();
+    } catch (e) { msg("#rv-msg", e.message); }
+  };
+  $("#rv-onlybad").onclick = () => { onlyBad = !onlyBad; $("#rv-onlybad").textContent = onlyBad ? "查看全部" : "只看差评"; load(); };
   load();
 }
 

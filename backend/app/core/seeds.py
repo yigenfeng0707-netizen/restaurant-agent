@@ -378,6 +378,34 @@ async def seed_demo_activity(
             )
     session.add_all(live_lines)
     await session.flush()
+
+    # 评价样本：差评优先展示与回复流程演示
+    from app.models.trade import Review
+
+    review_seed = [
+        ("美团", 2, "等了四十分钟才上菜，面条也坨了", 3),
+        ("抖音", 3, "味道还行，就是排队太久", 6),
+        ("美团", 1, "汤里有头发，非常失望", 9),
+        ("微信小程序", 5, "牛肉面很香，老板服务也热情", 12),
+        ("美团", 2, "份量比以前少了不少", 20),
+        ("抖音", 4, "环境干净，出餐挺快", 26),
+    ]
+    session.add_all(
+        [
+            Review(
+                tenant_id=tenant_id,
+                store_id=store_id,
+                platform=platform,
+                platform_review_id=f"RV-DEMO-{idx}",
+                rating=rating,
+                content=content,
+                reply_status="pending",
+                synced_at=now - dt.timedelta(hours=hours_ago),
+            )
+            for idx, (platform, rating, content, hours_ago) in enumerate(review_seed, 1)
+        ]
+    )
+    await session.flush()
     print(
         f"[seed] 演示样本：{len(people)} 位顾客 / {len(orders)} 笔订单 / "
         f"{len(menu)} 个菜品 / {len(lines)} 条明细"

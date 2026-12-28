@@ -89,6 +89,20 @@ const api = {
       data: { status: status },
     });
   },
+  insights: function (storeId, days) {
+    return request("/api/v1/miniapp/insights?store_id=" + storeId + "&days=" + (days || 7));
+  },
+  reviews: function (storeId, onlyBad) {
+    return request(
+      "/api/v1/miniapp/reviews?store_id=" + storeId + (onlyBad ? "&only_bad=true" : "")
+    );
+  },
+  reviewReply: function (reviewId, payload) {
+    return request("/api/v1/miniapp/reviews/" + reviewId + "/reply", {
+      method: "POST",
+      data: payload,
+    });
+  },
 };
 
 module.exports = { api: api, BASE: BASE, request: request };

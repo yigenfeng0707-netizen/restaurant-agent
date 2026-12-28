@@ -2,6 +2,7 @@
   "pages": [
     "pages/login/index",
     "pages/orders/index",
+    "pages/reviews/index",
     "pages/dash/index",
     "pages/brief/index",
     "pages/forecast/index",

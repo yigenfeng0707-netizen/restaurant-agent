@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -444,4 +444,222 @@ async def set_store_status(
         await session.commit()
 
     return {"store_id": store_id, "status": target}
+
+
+# ---------- 经营下钻 ----------
+
+
+@router.get("/insights", summary="经营下钻：时段/热销/渠道/退单/趋势")
+async def insights(
+    store_id: int,
+    principal: Annotated[Principal, Depends(require_perm("order:read"))],
+    days: int = 7,
+) -> dict:
+    from sqlalchemy import func, select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.trade import Order, OrderItem
+
+    days = max(1, min(days, 30))
+    since = datetime.now(UTC) - timedelta(days=days)
+    scope = [Order.store_id == store_id]
+    if principal.tenant_id is not None:
+        scope.append(Order.tenant_id == principal.tenant_id)
+
+    async with AsyncSessionFactory() as session:
+        hourly_rows = (
+            await session.execute(
+                select(
+                    func.date_part("hour", Order.placed_at).label("h"),
+                    func.count(),
+                    func.coalesce(func.sum(Order.pay_amount), 0),
+                )
+                .where(*scope, Order.placed_at >= since)
+                .group_by("h")
+                .order_by("h")
+            )
+        ).all()
+
+        dish_rows = (
+            await session.execute(
+                select(
+                    OrderItem.name,
+                    func.sum(OrderItem.quantity),
+                    func.coalesce(func.sum(OrderItem.subtotal), 0),
+                )
+                .join(Order, Order.id == OrderItem.order_id)
+                .where(*scope, Order.placed_at >= since)
+                .group_by(OrderItem.name)
+                .order_by(func.sum(OrderItem.quantity).desc())
+                .limit(10)
+            )
+        ).all()
+
+        channel_rows = (
+            await session.execute(
+                select(Order.platform, func.count(), func.coalesce(func.sum(Order.pay_amount), 0))
+                .where(*scope, Order.placed_at >= since)
+                .group_by(Order.platform)
+                .order_by(func.count().desc())
+            )
+        ).all()
+
+        refund_scope = [
+            *scope,
+            Order.placed_at >= since,
+            Order.status.in_(("canceled", "refunded")),
+        ]
+        refund_count, refund_amount = (
+            await session.execute(select(func.count(), func.coalesce(func.sum(Order.pay_amount), 0)).where(*refund_scope))
+        ).one()
+        refund_rows = (
+            await session.execute(
+                select(Order.id, Order.platform_order_id, Order.pay_amount, Order.status, Order.placed_at)
+                .where(*refund_scope)
+                .order_by(Order.placed_at.desc())
+                .limit(5)
+            )
+        ).all()
+
+        trend_rows = (
+            await session.execute(
+                select(
+                    func.date(Order.placed_at).label("d"),
+                    func.count(),
+                    func.coalesce(func.sum(Order.pay_amount), 0),
+                )
+                .where(*scope, Order.placed_at >= since)
+                .group_by("d")
+                .order_by("d")
+            )
+        ).all()
+
+    return {
+        "days": days,
+        "hourly": [
+            {"hour": int(h), "orders": int(n), "revenue": float(amt)} for h, n, amt in hourly_rows
+        ],
+        "top_dishes": [
+            {"name": name, "qty": int(qty), "revenue": float(amt)} for name, qty, amt in dish_rows
+        ],
+        "channels": [
+            {"platform": p, "orders": int(n), "revenue": float(amt)} for p, n, amt in channel_rows
+        ],
+        "refunds": {
+            "count": int(refund_count),
+            "amount": float(refund_amount),
+            "recent": [
+                {
+                    "id": rid,
+                    "order_no": no,
+                    "amount": str(amt),
+                    "status": st,
+                    "placed_at": at.isoformat() if at else None,
+                }
+                for rid, no, amt, st, at in refund_rows
+            ],
+        },
+        "trend": [{"date": str(d), "orders": int(n), "revenue": float(amt)} for d, n, amt in trend_rows],
+    }
+
+
+# ---------- 评价工作台 ----------
+
+
+@router.get("/reviews", summary="评价工作台（差评优先，可按处理状态筛选）")
+async def reviews(
+    store_id: int,
+    principal: Annotated[Principal, Depends(require_perm("review:read"))],
+    only_bad: bool = False,
+    status: str | None = None,
+    limit: int = 30,
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.trade import Review
+
+    async with AsyncSessionFactory() as session:
+        base = select(Review).where(Review.store_id == store_id)
+        if principal.tenant_id is not None:
+            base = base.where(Review.tenant_id == principal.tenant_id)
+        stmt = base
+        if only_bad:
+            stmt = stmt.where(Review.is_bad.is_(True))
+        if status:
+            stmt = stmt.where(Review.reply_status == status)
+        rows = (
+            await session.execute(
+                stmt.order_by(Review.is_bad.desc(), Review.synced_at.desc()).limit(limit)
+            )
+        ).scalars().all()
+        pending = len(
+            (
+                await session.execute(
+                    base.where(Review.reply_status == "pending", Review.is_bad.is_(True))
+                )
+            ).scalars().all()
+        )
+
+    return {
+        "items": [
+            {
+                "id": r.id,
+                "platform": r.platform,
+                "rating": r.rating,
+                "content": r.content,
+                "is_bad": bool(r.is_bad),
+                "reply_status": r.reply_status,
+                "reply_content": r.reply_content,
+                "synced_at": r.synced_at.isoformat() if r.synced_at else None,
+            }
+            for r in rows
+        ],
+        "pending_bad": pending,
+    }
+
+
+@router.post("/reviews/{review_id}/reply", summary="回复/忽略评价（审计留痕）")
+async def reply_review(
+    review_id: int,
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("review:write"))],
+) -> dict:
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.trade import Review
+    from app.service.audit_svc import write_audit
+
+    action = str(body.get("action") or "reply")
+    if action not in {"reply", "ignore"}:
+        raise HTTPException(400, "仅支持 reply / ignore")
+    content = str(body.get("content") or "").strip()
+    if action == "reply" and len(content) < 2:
+        raise HTTPException(400, "回复内容过短")
+
+    async with AsyncSessionFactory() as session:
+        stmt = select(Review).where(Review.id == review_id)
+        if principal.tenant_id is not None:
+            stmt = stmt.where(Review.tenant_id == principal.tenant_id)
+        review = (await session.execute(stmt)).scalar_one_or_none()
+        if review is None:
+            raise HTTPException(404, "评价不存在")
+        before = review.reply_status
+        review.reply_status = "replied" if action == "reply" else "ignored"
+        review.reply_content = content if action == "reply" else None
+        await write_audit(
+            action=f"review.{action}",
+            resource="review",
+            actor_id=principal.user_id or None,
+            actor_type="user",
+            tenant_id=review.tenant_id,
+            resource_id=review.id,
+            detail={"before": before, "after": review.reply_status},
+            session=session,
+        )
+        await session.commit()
+
+    return {"id": review_id, "reply_status": review.reply_status}
+
 

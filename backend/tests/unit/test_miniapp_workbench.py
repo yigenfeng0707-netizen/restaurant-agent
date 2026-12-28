@@ -145,3 +145,82 @@ async def test_menu_availability_and_store_switch(client, db_session, tenants): 
         "/api/v1/miniapp/orders?store_id=1", headers={"X-Access-Token": sensitive}
     )
     assert denied.status_code in (401, 403)
+
+
+async def _seed_dish_order(session, tenant_id: int):  # type: ignore[no-untyped-def]
+    from app.models.kb import MenuItem
+    from app.models.trade import Order, OrderItem
+
+    item = MenuItem(
+        tenant_id=tenant_id, store_id=1, name="酸菜鱼", category="热菜", price=68, cost=24
+    )
+    session.add(item)
+    await session.flush()
+    order = Order(
+        tenant_id=tenant_id, store_id=1, platform="美团", platform_order_id="MT-001",
+        status="completed", pay_amount=120, pickup_type="delivery",
+        placed_at=datetime.now(UTC),
+    )
+    session.add(order)
+    await session.flush()
+    session.add(
+        OrderItem(
+            tenant_id=tenant_id, order_id=order.id, menu_item_id=item.id,
+            name="酸菜鱼", quantity=2, unit_price=68, subtotal=136,
+        )
+    )
+    await session.commit()
+    return order
+
+
+async def test_insights_drilldown(client, db_session, tenants):  # type: ignore[no-untyped-def]
+    await _seed_store(db_session, tenants["t1"].id)
+    await _seed_dish_order(db_session, tenants["t1"].id)
+    headers = await _mini_token(client)
+
+    r = await client.get("/api/v1/miniapp/insights?store_id=1&days=7", headers=headers)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["hourly"], "时段分布不应为空"
+    assert any(d["name"] == "酸菜鱼" and d["qty"] == 2 for d in body["top_dishes"])
+    assert any(c["platform"] == "美团" for c in body["channels"])
+    assert body["trend"]
+    assert set(body["refunds"]) >= {"count", "amount", "recent"}
+
+
+async def test_review_reply_and_ignore(client, db_session, tenants):  # type: ignore[no-untyped-def]
+    from app.models.trade import Review
+
+    tenant_id = tenants["t1"].id
+    await _seed_store(db_session, tenant_id)
+    review = Review(
+        tenant_id=tenant_id, store_id=1, platform="美团", platform_review_id="RV-1",
+        rating=2, content="上菜太慢", reply_status="pending", synced_at=datetime.now(UTC),
+    )
+    db_session.add(review)
+    await db_session.commit()
+    headers = await _mini_token(client)
+
+    listing = await client.get("/api/v1/miniapp/reviews?store_id=1&only_bad=true", headers=headers)
+    assert listing.status_code == 200
+    assert listing.json()["pending_bad"] >= 1
+    assert any(i["id"] == review.id and i["is_bad"] for i in listing.json()["items"])
+
+    short = await client.post(
+        f"/api/v1/miniapp/reviews/{review.id}/reply", json={"action": "reply", "content": "嗯"}, headers=headers
+    )
+    assert short.status_code == 400
+
+    replied = await client.post(
+        f"/api/v1/miniapp/reviews/{review.id}/reply",
+        json={"action": "reply", "content": "非常抱歉，已加派后厨人手"},
+        headers=headers,
+    )
+    assert replied.json()["reply_status"] == "replied"
+    await db_session.refresh(review)
+    assert review.reply_content and "抱歉" in review.reply_content
+
+    ignored = await client.post(
+        f"/api/v1/miniapp/reviews/{review.id}/reply", json={"action": "ignore"}, headers=headers
+    )
+    assert ignored.json()["reply_status"] == "ignored"

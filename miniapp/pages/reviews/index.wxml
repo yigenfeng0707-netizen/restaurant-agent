@@ -1,0 +1,26 @@
+<view class="page">
+  <view class="card">
+    <view class="row">
+      <view class="title">评价 <text wx:if="{{pending > 0}}" class="badge">{{pending}}</text></view>
+      <view class="tag {{onlyBad ? 'ok' : ''}}" bindtap="toggleBad">{{onlyBad ? "查看全部" : "只看差评"}}</view>
+    </view>
+    <view wx:if="{{error}}" class="msg">{{error}}</view>
+  </view>
+
+  <view wx:if="{{loading && items.length === 0}}" class="card empty">加载中…</view>
+  <view wx:elif="{{items.length === 0}}" class="card empty">暂无评价</view>
+
+  <view class="card" wx:for="{{items}}" wx:key="id">
+    <view class="row">
+      <view class="no">{{item.stars}} <text class="tag {{item.is_bad ? 'bad' : 'ok'}}">{{item.is_bad ? "差评" : "好评"}}</text></view>
+      <view class="muted">{{item.platform}} · {{item.time}}</view>
+    </view>
+    <view class="content">{{item.content || "（无文字评价）"}}</view>
+    <view wx:if="{{item.reply_status === 'replied'}}" class="muted">已回复：{{item.reply_content}}</view>
+    <view wx:elif="{{item.reply_status === 'ignored'}}" class="muted">已忽略</view>
+    <view wx:else class="actions">
+      <button class="mini ghost" data-id="{{item.id}}" bindtap="reply">回复</button>
+      <button class="mini sub" data-id="{{item.id}}" bindtap="ignore">忽略</button>
+    </view>
+  </view>
+</view>
