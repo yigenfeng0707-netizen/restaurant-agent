@@ -123,6 +123,9 @@ class Settings(BaseSettings):
     alipay_public_key: str = ""               # 支付宝公钥 PEM（回调验签）
     alipay_gateway: str = "https://openapi.alipay.com/gateway.do"
     alipay_notify_url: str = ""
+    # precreate=当面付（接口出码）；page=电脑网站支付（跳收银台，收银台自带扫码）
+    alipay_pay_mode: str = "precreate"
+    alipay_return_url: str = ""               # 电脑网站支付支付完成回跳地址
 
     # ---- 美团 / 抖音（服务商模式） ----
     meituan_app_id: str = ""

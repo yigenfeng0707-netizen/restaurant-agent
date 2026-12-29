@@ -242,13 +242,22 @@ class TestDouyinContract:
 class TestPosImportContract:
     HEADER = "order_no,occurred_at,shop_no,total_amount,item_name,item_qty,pay_type,order_type,operator\n"
 
+    @staticmethod
+    def _recent() -> str:
+        """导入窗口是「7 天内」，用例时间必须动态生成，避免跨天失效。"""
+        from zoneinfo import ZoneInfo
+
+        return (datetime.now(UTC).astimezone(ZoneInfo("Asia/Shanghai")) - timedelta(hours=1)).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+
     def _write(self, tmp_path, rows: str) -> str:
         p = tmp_path / "pos.csv"
         p.write_text(self.HEADER + rows, encoding="utf-8")
         return str(p)
 
     def test_valid_row(self, tmp_path):
-        path = self._write(tmp_path, "P001,2026-12-22 12:00:00,S1,36.50,酸菜鱼;米饭,1;2,cash,dinein,张三\n")
+        path = self._write(tmp_path, f"P001,{self._recent()},S1,36.50,酸菜鱼;米饭,1;2,cash,dinein,张三\n")
         out = PosImportAdapter().parse_import_file(path, tenant_id=1, shop_id=1)
         assert out.total == 1 and out.success == 1 and out.failed == 0
         order = out.orders[0]
@@ -257,10 +266,11 @@ class TestPosImportContract:
         assert order.delivery.type == "dinein"
 
     def test_amount_rules(self, tmp_path):
+        t = self._recent()
         rows = (
-            "P1,2026-12-22 12:00:00,S1,0,酸菜鱼,1\n"  # 金额 0
-            "P2,2026-12-22 12:00:00,S1,100001,酸菜鱼,1\n"  # 超上限
-            "P3,2026-12-22 12:00:00,S1,abc,酸菜鱼,1\n"  # 非金额
+            f"P1,{t},S1,0,酸菜鱼,1\n"  # 金额 0
+            f"P2,{t},S1,100001,酸菜鱼,1\n"  # 超上限
+            f"P3,{t},S1,abc,酸菜鱼,1\n"  # 非金额
         )
         out = PosImportAdapter().parse_import_file(self._write(tmp_path, rows), 1, 1)
         assert out.failed == 3 and out.success == 0
@@ -268,7 +278,7 @@ class TestPosImportContract:
         assert "上限" in out.errors[1]["reason"]
 
     def test_qty_must_match_item_count(self, tmp_path):
-        rows = "P1,2026-12-22 12:00:00,S1,10,酸菜鱼;米饭,1;2;3\n"
+        rows = f"P1,{self._recent()},S1,10,酸菜鱼;米饭,1;2;3\n"
         out = PosImportAdapter().parse_import_file(self._write(tmp_path, rows), 1, 1)
         assert out.failed == 1
         assert "不一致" in out.errors[0]["reason"]
@@ -294,13 +304,13 @@ class TestPosImportContract:
             PosImportAdapter().parse_import_file(str(p), 1, 1)
 
     def test_missing_required_field_skips_row(self, tmp_path):
-        rows = "P1,2026-12-22 12:00:00,,10,酸菜鱼,1\n"  # shop_no 为空
+        rows = f"P1,{self._recent()},,10,酸菜鱼,1\n"  # shop_no 为空
         out = PosImportAdapter().parse_import_file(self._write(tmp_path, rows), 1, 1)
         assert out.failed == 1
         assert "必填项" in out.errors[0]["reason"]
 
     def test_shop_no_registration(self, tmp_path):
-        rows = "P1,2026-12-22 12:00:00,UNKNOWN,10,酸菜鱼,1\n"
+        rows = f"P1,{self._recent()},UNKNOWN,10,酸菜鱼,1\n"
         out = PosImportAdapter().parse_import_file(
             self._write(tmp_path, rows), 1, 1, shop_no_map={"S1": 1}
         )
@@ -308,7 +318,7 @@ class TestPosImportContract:
         assert "未注册" in out.errors[0]["reason"]
 
     def test_enum_validation(self, tmp_path):
-        rows = "P1,2026-12-22 12:00:00,S1,10,酸菜鱼,1,btc,dinein\n"
+        rows = f"P1,{self._recent()},S1,10,酸菜鱼,1,btc,dinein\n"
         out = PosImportAdapter().parse_import_file(self._write(tmp_path, rows), 1, 1)
         assert out.failed == 1
         assert "pay_type" in out.errors[0]["reason"]

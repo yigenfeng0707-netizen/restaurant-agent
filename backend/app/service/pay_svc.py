@@ -13,6 +13,7 @@ import base64
 import json
 import secrets
 import time
+import urllib.parse
 from datetime import UTC, datetime
 
 from app.config import get_settings
@@ -214,6 +215,42 @@ async def _alipay_precreate(payment, order) -> dict:
     return {"qr_code": node.get("qr_code"), "out_trade_no": payment.out_trade_no}
 
 
+def _alipay_page_pay(payment, order) -> dict:
+    """电脑网站支付：返回签名后的收银台跳转地址（收银台自带扫码）。
+
+    适用于未签约「当面付」但有「电脑网站支付」的商户；qr_pay_mode=4 让收银台
+    直接展示订单码，用户用支付宝扫码即可完成支付。
+    """
+    biz = json.dumps(
+        {
+            "out_trade_no": payment.out_trade_no,
+            "total_amount": f"{float(payment.amount):.2f}",
+            "subject": f"{order.order_no or order.platform_order_id} 餐费",
+            "product_code": "FAST_INSTANT_TRADE_PAY",
+            "qr_pay_mode": "4",
+            "qrcode_width": "240",
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    params = {
+        "app_id": settings.alipay_app_id,
+        "method": "alipay.trade.page.pay",
+        "format": "JSON",
+        "charset": "utf-8",
+        "sign_type": "RSA2",
+        "timestamp": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
+        "version": "1.0",
+        "notify_url": settings.alipay_notify_url,
+        "biz_content": biz,
+    }
+    if settings.alipay_return_url:
+        params["return_url"] = settings.alipay_return_url
+    params["sign"] = _alipay_sign(params)
+    query = "&".join(f"{k}={urllib.parse.quote(str(v), safe='')}" for k, v in params.items())
+    return {"pay_url": f"{settings.alipay_gateway}?{query}", "out_trade_no": payment.out_trade_no}
+
+
 def verify_alipay_notify(form: dict) -> dict:
     signature = str(form.get("sign") or "")
     if not signature:
@@ -302,6 +339,8 @@ async def create_payment(
             pay_params = await _wechat_jsapi_params_for(payment_id=snapshot["payment_id"], openid=openid)
             return {**snapshot, "mock": False, "pay_params": pay_params}
         qr = await _alipay_precreate_for(payment_id=snapshot["payment_id"])
+        if qr.get("pay_url"):
+            return {**snapshot, "mock": False, "pay_url": qr["pay_url"]}
         return {**snapshot, "mock": False, "qr_code": qr.get("qr_code")}
     except Exception as exc:
         await _mark_failed(snapshot["payment_id"], str(exc))
@@ -329,7 +368,10 @@ async def _wechat_jsapi_params_for(payment_id: int, openid: str) -> dict:
 
 
 async def _alipay_precreate_for(payment_id: int) -> dict:
+    """按商户签约情况出码：当面付出 qr_code，电脑网站支付出 pay_url。"""
     payment, order = await _load_payment(payment_id)
+    if settings.alipay_pay_mode == "page":
+        return _alipay_page_pay(payment, order)
     return await _alipay_precreate(payment, order)
 
 

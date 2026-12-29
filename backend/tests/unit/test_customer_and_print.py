@@ -479,3 +479,33 @@ async def test_wechat_code2session_login(client, db_session, tenants, monkeypatc
         await db_session.execute(select(User).where(User.wechat_openid == "oid-demo-001"))
     ).scalars().all()
     assert len(users) == 1, "同一 openid 只应绑定一个员工账号"
+
+
+def test_alipay_page_pay_builds_cashier_url(monkeypatch):  # type: ignore[no-untyped-def]
+    """电脑网站支付：应生成签名后的收银台跳转地址（qr_pay_mode=4 自带订单码）。"""
+    import urllib.parse
+    from types import SimpleNamespace
+
+    import app.service.pay_svc as pay_svc
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    ).decode()
+    monkeypatch.setattr(pay_svc.settings, "alipay_app_id", "2021000000000001")
+    monkeypatch.setattr(pay_svc.settings, "alipay_private_key", pem)
+    monkeypatch.setattr(pay_svc.settings, "alipay_return_url", "")
+
+    payment = SimpleNamespace(out_trade_no="P-PAGE-1", amount=68)
+    order = SimpleNamespace(order_no="SC-PAGE-1", platform_order_id="SC-PAGE-1")
+    out = pay_svc._alipay_page_pay(payment, order)
+
+    url = out["pay_url"]
+    assert "method=alipay.trade.page.pay" in url
+    biz = urllib.parse.unquote(url)
+    assert "FAST_INSTANT_TRADE_PAY" in biz and '"qr_pay_mode":"4"' in biz
+    assert out["out_trade_no"] == "P-PAGE-1" and "sign=" in url

@@ -48,6 +48,8 @@ services:
       RA_ALIPAY_PUBLIC_KEY: ${RA_ALIPAY_PUBLIC_KEY:-}
       RA_ALIPAY_GATEWAY: ${RA_ALIPAY_GATEWAY:-https://openapi.alipay.com/gateway.do}
       RA_ALIPAY_NOTIFY_URL: ${RA_ALIPAY_NOTIFY_URL:-}
+      RA_ALIPAY_PAY_MODE: ${RA_ALIPAY_PAY_MODE:-precreate}
+      RA_ALIPAY_RETURN_URL: ${RA_ALIPAY_RETURN_URL:-}
       TZ: Asia/Shanghai
     ports:
       - "${RA_WEB_PORT:-8000}:8000"
