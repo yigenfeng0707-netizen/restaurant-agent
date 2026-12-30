@@ -1,15 +1,19 @@
-"""支付服务：微信支付 V3（JSAPI）/ 支付宝当面付 / mock 演示。
+"""支付服务。
 
-设计：
-- 支付单（payments）与订单解耦：out_trade_no 全局唯一，回调按它幂等更新；
-- 未配置商户凭据时，非生产环境降级 mock（前端走「模拟支付」），生产直接报错；
-- 回调验签/解密在服务层完成（微信平台公钥 + APIv3 密钥；支付宝公钥 RSA2）；
-- 支付成功即置订单 paid，并自动补打小票（复用 print_svc，失败不影响支付结果）。
+渠道与模式：
+- 微信支付 V3：JSAPI（微信小程序/公众号内拉起，需 openid）+ Native（H5 展示二维码，扫码收款）；
+- 支付宝：小程序支付（alipay.trade.create + my.tradePay，需 buyer_id）/ 当面付 precreate /
+  电脑网站支付 page；
+- mock：未配置商户凭据时仅非生产环境降级；
+- 回调验签/解密在服务层完成（微信平台公钥 + APIv3 密钥；支付宝公钥 RSA2），幂等落库；
+- 支付成功即置订单 paid，并自动补打小票（复用 print_svc，失败不影响支付结果）；
+- 支持主动查单（sync_payment_status）作为回调不可达时的兜底。
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import secrets
 import time
@@ -24,11 +28,17 @@ settings = get_settings()
 
 WECHAT_API_BASE = "https://api.mch.weixin.qq.com"
 WECHAT_JSAPI_PATH = "/v3/pay/transactions/jsapi"
+WECHAT_NATIVE_PATH = "/v3/pay/transactions/native"
 NOTIFY_TOLERANCE_SEC = 300
 
 
 def _pem(value: str | None) -> str:
     return (value or "").replace("\\n", "\n").strip()
+
+
+def _wechat_pay_appid() -> str:
+    """支付使用的 appid：优先微信小程序 appid，其次公众号 appid。"""
+    return settings.wechat_mini_appid or settings.wechat_appid
 
 
 def wechat_pay_ready() -> bool:
@@ -38,7 +48,7 @@ def wechat_pay_ready() -> bool:
             settings.wechat_pay_serial_no,
             settings.wechat_pay_private_key,
             settings.wechat_pay_api_v3_key,
-            settings.wechat_mini_appid,
+            _wechat_pay_appid(),
         ]
     )
 
@@ -86,12 +96,43 @@ def _aes_gcm_decrypt(api_v3_key: str, nonce: str, ciphertext: str, aad: str) -> 
 # ---------- 微信支付 ----------
 
 
+def _wechat_auth_headers(method: str, path_with_query: str, body: str) -> dict:
+    """构造微信支付 API v3 签名头（RSA-SHA256）。"""
+    timestamp = str(int(time.time()))
+    nonce = secrets.token_hex(16)
+    message = f"{method}\n{path_with_query}\n{timestamp}\n{nonce}\n{body}\n"
+    authorization = (
+        "WECHATPAY2-SHA256-RSA2048 "
+        f'mchid="{settings.wechat_pay_mchid}",'
+        f'nonce_str="{nonce}",timestamp="{timestamp}",'
+        f'serial_no="{settings.wechat_pay_serial_no}",'
+        f'signature="{_rsa_sign(settings.wechat_pay_private_key, message)}"'
+    )
+    return {
+        "Authorization": authorization,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "restaurant-agent/0.1",
+    }
+
+
+def _qr_data_uri(content: str) -> str:
+    """把支付链接生成 PNG 二维码 data URI（H5 直接展示，无需前端库）。"""
+    import io
+
+    import segno
+
+    buf = io.BytesIO()
+    segno.make(content, error="m").save(buf, kind="png", scale=6, border=2)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
 async def _wechat_jsapi_params(payment, order, openid: str) -> dict:
     import httpx
 
     body = json.dumps(
         {
-            "appid": settings.wechat_mini_appid,
+            "appid": _wechat_pay_appid(),
             "mchid": settings.wechat_pay_mchid,
             "description": f"{order.order_no or order.platform_order_id} 餐费",
             "out_trade_no": payment.out_trade_no,
@@ -105,25 +146,12 @@ async def _wechat_jsapi_params(payment, order, openid: str) -> dict:
         ensure_ascii=False,
         separators=(",", ":"),
     )
-    timestamp = str(int(time.time()))
-    nonce = secrets.token_hex(16)
-    message = f"POST\n{WECHAT_JSAPI_PATH}\n{timestamp}\n{nonce}\n{body}\n"
-    authorization = (
-        'WECHATPAY2-SHA256-RSA2048 '
-        f'mchid="{settings.wechat_pay_mchid}",'
-        f'nonce_str="{nonce}",timestamp="{timestamp}",'
-        f'serial_no="{settings.wechat_pay_serial_no}",'
-        f'signature="{_rsa_sign(settings.wechat_pay_private_key, message)}"'
-    )
+    headers = _wechat_auth_headers("POST", WECHAT_JSAPI_PATH, body)
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.post(
             WECHAT_API_BASE + WECHAT_JSAPI_PATH,
             content=body.encode("utf-8"),
-            headers={
-                "Authorization": authorization,
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
+            headers=headers,
         )
     data = resp.json()
     if resp.status_code >= 400 or "prepay_id" not in data:
@@ -136,16 +164,70 @@ async def _wechat_jsapi_params(payment, order, openid: str) -> dict:
     package = f"prepay_id={prepay_id}"
     pay_sign = _rsa_sign(
         settings.wechat_pay_private_key,
-        f"{settings.wechat_mini_appid}\n{ts}\n{nonce2}\n{package}\n",
+        f"{_wechat_pay_appid()}\n{ts}\n{nonce2}\n{package}\n",
     )
     return {
-        "appId": settings.wechat_mini_appid,
+        "appId": _wechat_pay_appid(),
         "timeStamp": ts,
         "nonceStr": nonce2,
         "package": package,
         "signType": "RSA",
         "paySign": pay_sign,
     }
+
+
+async def _wechat_native_params(payment, order) -> dict:
+    """微信 Native 扫码收款：返回 code_url 与可直接展示的二维码 data URI。"""
+    import httpx
+
+    body = json.dumps(
+        {
+            "appid": _wechat_pay_appid(),
+            "mchid": settings.wechat_pay_mchid,
+            "description": f"{order.order_no or order.platform_order_id} 餐费",
+            "out_trade_no": payment.out_trade_no,
+            "notify_url": settings.wechat_pay_notify_url,
+            "amount": {
+                "total": round(float(payment.amount) * 100),
+                "currency": "CNY",
+            },
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    headers = _wechat_auth_headers("POST", WECHAT_NATIVE_PATH, body)
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(
+            WECHAT_API_BASE + WECHAT_NATIVE_PATH,
+            content=body.encode("utf-8"),
+            headers=headers,
+        )
+    data = resp.json()
+    if resp.status_code >= 400 or "code_url" not in data:
+        raise RuntimeError(
+            f"微信下单失败：{data.get('code') or resp.status_code} {data.get('message') or ''}".strip()
+        )
+    code_url = data["code_url"]
+    return {"code_url": code_url, "qr_data_uri": _qr_data_uri(code_url)}
+
+
+async def wechat_query(out_trade_no: str) -> dict:
+    """按商户订单号向微信支付查单（主动查单兜底）。"""
+    import httpx
+
+    path = (
+        f"/v3/pay/transactions/out-trade-no/{urllib.parse.quote(out_trade_no, safe='')}"
+        f"?mchid={settings.wechat_pay_mchid}"
+    )
+    headers = _wechat_auth_headers("GET", path, "")
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.get(WECHAT_API_BASE + path, headers=headers)
+    data = resp.json()
+    if resp.status_code >= 400:
+        raise RuntimeError(
+            f"微信查单失败：{data.get('code') or resp.status_code} {data.get('message') or ''}".strip()
+        )
+    return data
 
 
 def verify_wechat_notify(headers: dict, body: bytes) -> dict:
@@ -175,12 +257,112 @@ def verify_wechat_notify(headers: dict, body: bytes) -> dict:
     return json.loads(raw)
 
 
-# ---------- 支付宝当面付 ----------
+# ---------- 支付宝（小程序支付 / 当面付 / 电脑网站支付） ----------
 
 
 def _alipay_sign(params: dict) -> str:
     content = "&".join(f"{k}={params[k]}" for k in sorted(params) if params[k] not in (None, ""))
     return _rsa_sign(settings.alipay_private_key, content)
+
+
+def _alipay_common_params(method: str) -> dict:
+    return {
+        "app_id": settings.alipay_app_id,
+        "method": method,
+        "format": "JSON",
+        "charset": "utf-8",
+        "sign_type": "RSA2",
+        "timestamp": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
+        "version": "1.0",
+    }
+
+
+def _decode_json(resp) -> dict:
+    """支付宝网关响应可能是 GBK（Content-Type: text/html;charset=GBK），按 UTF-8 → GB18030 依次解码。"""
+    raw = resp.content
+    for encoding in ("utf-8", "gb18030"):
+        try:
+            return json.loads(raw.decode(encoding)) or {}
+        except (UnicodeDecodeError, ValueError):
+            continue
+    return {}
+
+
+async def _alipay_post(method: str, params: dict, response_key: str) -> tuple[dict, dict]:
+    """调用支付宝网关：返回 (业务响应节点, 完整 JSON)。"""
+    import httpx
+
+    params = {**_alipay_common_params(method), **params}
+    params["sign"] = _alipay_sign(params)
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(settings.alipay_gateway, data=params)
+    payload = _decode_json(resp)
+    return (payload.get(response_key) or {}), payload
+
+
+async def _alipay_trade_create(payment, order, buyer_id: str) -> dict:
+    """支付宝小程序支付：用 buyer_id（支付宝 user_id）创建交易，返回 trade_no 供 my.tradePay 拉起。"""
+    biz = json.dumps(
+        {
+            "out_trade_no": payment.out_trade_no,
+            "total_amount": f"{float(payment.amount):.2f}",
+            "subject": f"{order.order_no or order.platform_order_id} 餐费",
+            "buyer_id": buyer_id,
+            "timeout_express": "30m",
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    node, _ = await _alipay_post(
+        "alipay.trade.create",
+        {"notify_url": settings.alipay_notify_url, "biz_content": biz},
+        "alipay_trade_create_response",
+    )
+    if node.get("code") != "10000":
+        raise RuntimeError(f"支付宝下单失败：{node.get('sub_msg') or node.get('msg') or '未知错误'}")
+    trade_no = node.get("trade_no")
+    if not trade_no:
+        raise RuntimeError("支付宝下单失败：未返回 trade_no")
+    return {"trade_no": trade_no, "out_trade_no": payment.out_trade_no}
+
+
+async def alipay_query(out_trade_no: str) -> dict:
+    """按商户订单号向支付宝查单（主动查单兜底）。"""
+    biz = json.dumps({"out_trade_no": out_trade_no}, separators=(",", ":"))
+    node, _ = await _alipay_post(
+        "alipay.trade.query",
+        {"biz_content": biz},
+        "alipay_trade_query_response",
+    )
+    if node.get("code") != "10000":
+        raise RuntimeError(f"支付宝查单失败：{node.get('sub_msg') or node.get('msg') or '未知错误'}")
+    return node
+
+
+async def alipay_oauth_token(code: str) -> dict:
+    """支付宝小程序 authCode → user_id（alipay.system.oauth.token）。"""
+    node, payload = await _alipay_post(
+        "alipay.system.oauth.token",
+        {"grant_type": "authorization_code", "code": code},
+        "alipay_system_oauth_token_response",
+    )
+    user_id = str(node.get("user_id") or node.get("open_id") or "")
+    if not user_id:
+        err = payload.get("error_response") or {}
+        raise RuntimeError(
+            "支付宝登录失败：" + str(node.get("sub_msg") or err.get("sub_msg") or err.get("msg") or "未返回 user_id")
+        )
+    return {"user_id": user_id, "access_token": node.get("access_token") or ""}
+
+
+async def alipay_mini_user(code: str) -> dict:
+    """支付宝小程序登录态换取用户标识；未配置凭据时非生产返回 mock user_id。"""
+    if not alipay_ready():
+        if settings.is_prod:
+            raise RuntimeError("未配置支付宝小程序 app_id/密钥，无法登录")
+        digest = hashlib.sha256(code.encode("utf-8")).hexdigest()[:20]
+        return {"user_id": f"mock_{digest}", "mock": True}
+    return await alipay_oauth_token(code)
 
 
 async def _alipay_precreate(payment, order) -> dict:
@@ -209,7 +391,7 @@ async def _alipay_precreate(payment, order) -> dict:
     params["sign"] = _alipay_sign(params)
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.post(settings.alipay_gateway, data=params)
-    node = (resp.json() or {}).get("alipay_trade_precreate_response") or {}
+    node = _decode_json(resp).get("alipay_trade_precreate_response") or {}
     if node.get("code") != "10000":
         raise RuntimeError(f"支付宝下单失败：{node.get('sub_msg') or node.get('msg') or '未知错误'}")
     return {"qr_code": node.get("qr_code"), "out_trade_no": payment.out_trade_no}
@@ -272,9 +454,14 @@ def _new_out_trade_no() -> str:
 
 
 async def create_payment(
-    order_id: int, *, tenant_id: int, channel: str, openid: str | None = None
+    order_id: int,
+    *,
+    tenant_id: int,
+    channel: str,
+    openid: str | None = None,
+    buyer_id: str | None = None,
 ) -> dict:
-    """创建支付单并返回前端拉起支付所需参数。"""
+    """创建支付单并返回前端拉起支付所需参数（wechat: JSAPI/Native；alipay: 小程序/当面付/网站支付）。"""
     from sqlalchemy import select
 
     from app.core.tenant import TenantContext, set_tenant_context
@@ -317,7 +504,7 @@ async def create_payment(
             out_trade_no=_new_out_trade_no(),
             amount=order.pay_amount,
             status="created",
-            payer_openid=openid,
+            payer_openid=openid or buyer_id,
         )
         session.add(payment)
         await session.commit()
@@ -334,17 +521,84 @@ async def create_payment(
 
     try:
         if channel == "wechat":
+            if settings.wechat_pay_mode == "native":
+                return {
+                    **snapshot,
+                    "mock": False,
+                    "mode": "native",
+                    **(await _wechat_native_for(payment_id=snapshot["payment_id"])),
+                }
             if not openid:
                 raise RuntimeError("缺少微信 openid：请在微信小程序内登录后支付")
             pay_params = await _wechat_jsapi_params_for(payment_id=snapshot["payment_id"], openid=openid)
-            return {**snapshot, "mock": False, "pay_params": pay_params}
+            return {**snapshot, "mock": False, "mode": "jsapi", "pay_params": pay_params}
+        # 支付宝小程序会话带了 buyer_id（user_id）→ 小程序支付；否则回落 H5 出码/收银台
+        if settings.alipay_pay_mode == "mini" and buyer_id:
+            created = await _alipay_trade_create_for(
+                payment_id=snapshot["payment_id"], buyer_id=buyer_id
+            )
+            return {**snapshot, "mock": False, "mode": "mini", **created}
         qr = await _alipay_precreate_for(payment_id=snapshot["payment_id"])
         if qr.get("pay_url"):
             return {**snapshot, "mock": False, "pay_url": qr["pay_url"]}
-        return {**snapshot, "mock": False, "qr_code": qr.get("qr_code")}
+        qr_code = qr.get("qr_code")
+        return {
+            **snapshot,
+            "mock": False,
+            "qr_code": qr_code,
+            "qr_data_uri": _qr_data_uri(qr_code) if qr_code else None,
+        }
     except Exception as exc:
         await _mark_failed(snapshot["payment_id"], str(exc))
         raise RuntimeError(str(exc)) from exc
+
+
+async def sync_payment_status(order_id: int, *, tenant_id: int) -> dict:
+    """主动向支付渠道查单并落库（回调不可达时的兜底），幂等。"""
+    from sqlalchemy import select
+
+    from app.core.tenant import TenantContext, set_tenant_context
+    from app.db.session import AsyncSessionFactory
+    from app.models.payment import Payment
+
+    async with AsyncSessionFactory() as session:
+        set_tenant_context(TenantContext(tenant_id=int(tenant_id), role="staff"))
+        payment = (
+            await session.scalars(
+                select(Payment)
+                .where(Payment.order_id == order_id, Payment.tenant_id == tenant_id)
+                .order_by(Payment.id.desc())
+            )
+        ).first()
+    if payment is None:
+        raise ValueError("暂无支付单，请先发起支付")
+    if payment.status == "paid":
+        return {"status": "paid", "channel": payment.channel, "payment_id": payment.id}
+    if payment.channel == "mock":
+        return {"status": "pending", "channel": "mock", "payment_id": payment.id, "mock": True}
+    if payment.channel == "wechat":
+        data = await wechat_query(payment.out_trade_no)
+        if data.get("trade_state") == "SUCCESS":
+            total = (data.get("amount") or {}).get("total")
+            await mark_paid(
+                payment.out_trade_no,
+                transaction_id=data.get("transaction_id"),
+                amount=float(total) / 100 if total is not None else None,
+                channel="wechat",
+            )
+            return {"status": "paid", "channel": "wechat", "payment_id": payment.id}
+        return {"status": "pending", "channel": "wechat", "payment_id": payment.id}
+    node = await alipay_query(payment.out_trade_no)
+    if node.get("trade_status") in {"TRADE_SUCCESS", "TRADE_FINISHED"}:
+        total_amount = node.get("total_amount")
+        await mark_paid(
+            payment.out_trade_no,
+            transaction_id=node.get("trade_no"),
+            amount=float(total_amount) if total_amount else None,
+            channel="alipay",
+        )
+        return {"status": "paid", "channel": "alipay", "payment_id": payment.id}
+    return {"status": "pending", "channel": "alipay", "payment_id": payment.id}
 
 
 async def _load_payment(payment_id: int):
@@ -373,6 +627,16 @@ async def _alipay_precreate_for(payment_id: int) -> dict:
     if settings.alipay_pay_mode == "page":
         return _alipay_page_pay(payment, order)
     return await _alipay_precreate(payment, order)
+
+
+async def _wechat_native_for(payment_id: int) -> dict:
+    payment, order = await _load_payment(payment_id)
+    return await _wechat_native_params(payment, order)
+
+
+async def _alipay_trade_create_for(payment_id: int, buyer_id: str) -> dict:
+    payment, order = await _load_payment(payment_id)
+    return await _alipay_trade_create(payment, order, buyer_id)
 
 
 async def _mark_failed(payment_id: int, error: str) -> None:
@@ -512,10 +776,13 @@ async def mock_pay(order_id: int, *, tenant_id: int) -> dict:
 
 
 __all__ = [
+    "alipay_mini_user",
+    "alipay_query",
     "alipay_ready",
     "create_payment",
     "mark_paid",
     "mock_pay",
+    "sync_payment_status",
     "verify_alipay_notify",
     "verify_wechat_notify",
     "wechat_pay_ready",

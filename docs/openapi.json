@@ -5762,6 +5762,98 @@
         }
       }
     },
+    "/api/v1/customer/wechat/session": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "微信小程序顾客登录（wx.login code → openid → 顾客会话）",
+        "description": "微信小程序内 wx.login 的 code 换 openid，签带 wx_openid 的顾客会话（用于 JSAPI 支付）。",
+        "operationId": "create_wechat_session_api_v1_customer_wechat_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Wechat Session Api V1 Customer Wechat Session Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/customer/alipay/session": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "支付宝小程序顾客登录（my.getAuthCode → user_id → 顾客会话）",
+        "description": "支付宝小程序 my.getAuthCode(auth_base) 的 authCode 换 user_id，签带 alipay_user_id 的会话。",
+        "operationId": "create_alipay_session_api_v1_customer_alipay_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Alipay Session Api V1 Customer Alipay Session Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/customer/orders": {
       "post": {
         "tags": [
@@ -5988,6 +6080,82 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Create Order Payment Api V1 Customer Orders  Order Id  Payment Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/customer/orders/{order_id}/payment/confirm": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "主动查单确认支付结果（回调不可达时兜底）",
+        "operationId": "confirm_order_payment_api_v1_customer_orders__order_id__payment_confirm_post",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Confirm Order Payment Api V1 Customer Orders  Order Id  Payment Confirm Post"
                 }
               }
             }

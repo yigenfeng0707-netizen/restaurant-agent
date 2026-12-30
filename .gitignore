@@ -42,3 +42,6 @@ backend/.video_agent/
 # 恢复演练产物（本地生成，勿入库）
 backend/recovery_drill_report.json
 backend/baseline.json
+
+# 支付宝小程序密钥（本地保存，禁止入库）
+.alipay-keys/

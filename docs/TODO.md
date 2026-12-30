@@ -368,3 +368,33 @@
 - ⬜ 生产待补：填商户号/证书/APIv3 密钥/公网 notify_url 做真实联调（需商户资质）；
   C 端小程序内 JSAPI 需 openid（接口已支持传入，待小程序登录态串通）；真实云打印厂商 AppKey/SN
 
+### 支付宝小程序顾客端 + 微信收款补齐 ✅
+
+### 支付宝开放平台实操进度（2026-12-30）
+
+- ✅ 小程序「餐饮门店智能体」已创建：AppID `2021007140619094`（个人主体，先跑通，正式餐饮类目需企业/个体户）
+- ✅ 接口加签（RSA2 密钥模式）已完成并真实网关联调通过（应用私钥/支付宝公钥存 `.alipay-keys/`，已 gitignore）
+- ✅ 服务器域名白名单已加 `gsym236998-restaurant-agent.ms.show`；JSAPI 支付产品已开通
+- ✅ 小程序信息已提交审核：名称/简介/描述/类目（工具-效率）/服务区域/LOGO/客服电话，审核约 1 个工作日
+- ✅ 配套工程 `alipay-miniapp/`（支付宝 IDE 直接导入）+ `scripts/apply_alipay_env.py` 写入 `.env`
+- ⬜ 待办：蚂蚁智能客服「立即设置」；小程序备案（需主体资质）；开发者工具上传代码 → 提交审核 → 发布；
+  正式上线仍需企业主体/食品经营许可证/商户号（个人主体无法签约收款）
+
+- ✅ 支付宝小程序登录：`POST /api/v1/customer/alipay/session`（`my.getAuthCode` authCode →
+  `alipay.system.oauth.token` 换 user_id → 顾客会话带 `alipay_user_id` claim；未配置非生产 mock）
+- ✅ 支付宝小程序支付：`RA_ALIPAY_PAY_MODE=mini` 时 `alipay.trade.create`（buyer_id 取自会话）
+  返回 `trade_no`，小程序端 `my.tradePay` 拉起；回调仍走 `/pay/alipay/notify`
+- ✅ 微信收款补全：`RA_WECHAT_PAY_MODE=native` 接入微信支付 V3 Native 下单，返回 `code_url` +
+  `qr_data_uri`（H5 直接展示二维码扫码收款）；JSAPI 保持默认
+- ✅ 微信小程序顾客登录：`POST /api/v1/customer/wechat/session`（`wx.login` code → code2session
+  → 顾客会话带 `wx_openid` claim），支付时 openid 自动带入，无需前端传
+- ✅ 主动查单兜底：`POST /api/v1/customer/orders/{id}/payment/confirm`（alipay.trade.query /
+  微信 out-trade-no 查单，SUCCESS 即幂等置 paid；回调不可达时使用）
+- ✅ H5 顾客端：支付二维码展示（微信 Native / 支付宝当面付）+「我已支付，刷新状态」按钮
+- ✅ 支付宝小程序工程 `alipay-miniapp/`（菜单/购物车/下单/订单状态/支付宝支付，含配置说明）
+- ✅ 测试：`tests/unit/test_payment_channels.py` 8 例（登录、trade.create、Native、JSAPI openid、
+  查单幂等、签名头、二维码、未配置降级）
+- ⬜ 生产待补：支付宝开放平台创建小程序并填 `RA_ALIPAY_APP_ID/RA_ALIPAY_PRIVATE_KEY/`
+  `RA_ALIPAY_PUBLIC_KEY/RA_ALIPAY_PAY_MODE=mini/RA_ALIPAY_NOTIFY_URL`，添加服务器域名白名单；
+  微信商户号开通 Native 后设 `RA_WECHAT_PAY_MODE=native`
+

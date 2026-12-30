@@ -1,0 +1,11 @@
+{
+  "format": 2,
+  "compileType": "mini",
+  "compileOptions": {
+    "component2": true,
+    "enableParallelLoader": true
+  },
+  "developOptions": {
+    "hotReload": true
+  }
+}

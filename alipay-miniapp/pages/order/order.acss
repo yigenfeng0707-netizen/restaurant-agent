@@ -1,0 +1,4 @@
+/* 订单页复用 app.acss 的通用样式，此处只补局部 */
+.steps .step {
+  margin: 0 6rpx;
+}

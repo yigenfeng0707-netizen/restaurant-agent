@@ -117,13 +117,15 @@ class Settings(BaseSettings):
     wechat_pay_api_v3_key: str = ""           # 32 位 APIv3 密钥（回调资源 AES-GCM 解密）
     wechat_pay_platform_public_key: str = ""  # 微信支付平台公钥/证书（回调解密验签）
     wechat_pay_notify_url: str = ""           # 支付结果回调地址（公网 HTTPS）
-    # ---- 支付宝当面付 ----
-    alipay_app_id: str = ""
+    # jsapi=微信内/小程序内拉起支付（需 openid）；native=微信扫码收款（H5 展示二维码）
+    wechat_pay_mode: str = "jsapi"
+    # ---- 支付宝（小程序 / 当面付 / 电脑网站支付） ----
+    alipay_app_id: str = ""                   # 支付宝小程序/应用的 APPID
     alipay_private_key: str = ""              # 应用私钥 PEM
     alipay_public_key: str = ""               # 支付宝公钥 PEM（回调验签）
     alipay_gateway: str = "https://openapi.alipay.com/gateway.do"
     alipay_notify_url: str = ""
-    # precreate=当面付（接口出码）；page=电脑网站支付（跳收银台，收银台自带扫码）
+    # precreate=当面付（接口出码）；page=电脑网站支付（跳收银台）；mini=支付宝小程序支付（需 buyer_id）
     alipay_pay_mode: str = "precreate"
     alipay_return_url: str = ""               # 电脑网站支付支付完成回跳地址
 

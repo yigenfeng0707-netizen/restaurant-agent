@@ -77,8 +77,10 @@ button.ghost{background:#fff;color:var(--pri);border:1px solid var(--pri);border
   </div>
   <div id="o-notice" class="notice"></div>
   <div class="card" id="o-card"></div>
+  <div id="o-qr" style="display:none;text-align:center;padding:0 14px 8px"></div>
   <div style="padding:0 14px 24px">
     <button id="o-pay" style="width:100%;border:0;border-radius:12px;background:var(--pri);color:#fff;font:inherit;font-weight:600;padding:14px">立即支付</button>
+    <button class="ghost" id="o-confirm" style="display:none">我已支付，刷新状态</button>
     <button class="ghost" id="o-back">继续点餐</button>
   </div>
 </div>
@@ -213,6 +215,8 @@ $("#submit-order").onclick = async () => {
       items, note: $("#note").value.trim(), pickup_type: PICKUP,
     })});
     CURRENT_ORDER = d.id;
+    $("#o-qr").style.display = "none";
+    $("#o-confirm").style.display = "none";
     $("#panel").style.display = "none";
     cart.clear(); renderCart();
     showOrder(d);
@@ -237,9 +241,22 @@ function showOrder(order) {
     <div class="row"><span>合计</span><span style="color:var(--pri);font-weight:700">￥${esc(order.pay_amount)}</span></div>
     ${order.table_no ? `<div class="row"><span>桌号</span><span>${esc(order.table_no)}</span></div>` : ""}`;
   $("#o-pay").style.display = order.status === "placed" ? "block" : "none";
-  if (order.status === "placed") notify("#o-notice", "订单已提交，请完成支付后开始备餐", true);
-  else notify("#o-notice", "已支付，商家备餐中", true);
+  if (order.status === "placed") {
+    if ($("#o-qr").style.display !== "block") {
+      notify("#o-notice", "订单已提交，请完成支付后开始备餐", true);
+    }
+  } else {
+    notify("#o-notice", "已支付，商家备餐中", true);
+    $("#o-qr").style.display = "none";
+    $("#o-confirm").style.display = "none";
+  }
   if (order.status !== "placed") $("#o-pay").style.display = "none";
+}
+
+function showQr(dataUri, tip) {
+  $("#o-qr").innerHTML = `<img src="${dataUri}" alt="支付二维码" style="width:220px;height:220px;border:1px solid var(--line);border-radius:10px;background:#fff"><div class="no" style="margin-top:6px">${esc(tip)}</div>`;
+  $("#o-qr").style.display = "block";
+  $("#o-confirm").style.display = "block";
 }
 
 $("#o-pay").onclick = async () => {
@@ -285,8 +302,20 @@ $("#o-pay").onclick = async () => {
       location.href = p.pay_url;
       return;
     }
+    if (p.qr_data_uri) {
+      const tip = p.channel === "wechat"
+        ? "请用微信扫码支付（订单号 " + p.out_trade_no + "），支付后本页自动刷新"
+        : "请用支付宝扫码支付（订单号 " + p.out_trade_no + "），支付后本页自动刷新";
+      notify("#o-notice", tip, true);
+      showQr(p.qr_data_uri, p.channel === "wechat" ? "微信扫码收款" : "支付宝扫码收款");
+      return;
+    }
     if (p.qr_code) {
       notify("#o-notice", "请用支付宝扫码支付（订单号 " + p.out_trade_no + "），支付后本页自动刷新", true);
+      return;
+    }
+    if (p.trade_no) {
+      notify("#o-notice", "请在支付宝小程序内完成支付，支付后本页自动刷新", true);
       return;
     }
     notify("#o-notice", "请用微信小程序打开并完成支付", false);
@@ -305,7 +334,24 @@ async function refreshOrder() {
   } catch (e) { /* 轮询失败静默 */ }
 }
 
+$("#o-confirm").onclick = async () => {
+  if (!CURRENT_ORDER) return;
+  try {
+    const r = await api(`/orders/${CURRENT_ORDER}/payment/confirm`, {method: "POST"});
+    if (r.status === "paid") {
+      notify("#o-notice", "支付成功，商家备餐中", true);
+      await refreshOrder();
+    } else {
+      notify("#o-notice", "尚未收到支付结果，请完成支付后稍候再试", false);
+    }
+  } catch (e) {
+    notify("#o-notice", e.message, false);
+  }
+};
+
 $("#o-back").onclick = () => {
+  $("#o-qr").style.display = "none";
+  $("#o-confirm").style.display = "none";
   CURRENT_ORDER = null;
   $("#order-view").style.display = "none";
   $("#menu-view").style.display = "block";

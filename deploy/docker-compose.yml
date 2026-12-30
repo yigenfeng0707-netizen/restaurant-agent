@@ -42,7 +42,9 @@ services:
       RA_WECHAT_PAY_API_V3_KEY: ${RA_WECHAT_PAY_API_V3_KEY:-}
       RA_WECHAT_PAY_PLATFORM_PUBLIC_KEY: ${RA_WECHAT_PAY_PLATFORM_PUBLIC_KEY:-}
       RA_WECHAT_PAY_NOTIFY_URL: ${RA_WECHAT_PAY_NOTIFY_URL:-}
-      # 支付宝当面付
+      # jsapi=微信小程序内支付；native=微信扫码收款（H5 展示二维码）
+      RA_WECHAT_PAY_MODE: ${RA_WECHAT_PAY_MODE:-jsapi}
+      # 支付宝小程序 / 当面付 / 电脑网站支付
       RA_ALIPAY_APP_ID: ${RA_ALIPAY_APP_ID:-}
       RA_ALIPAY_PRIVATE_KEY: ${RA_ALIPAY_PRIVATE_KEY:-}
       RA_ALIPAY_PUBLIC_KEY: ${RA_ALIPAY_PUBLIC_KEY:-}

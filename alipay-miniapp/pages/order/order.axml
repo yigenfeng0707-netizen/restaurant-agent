@@ -1,0 +1,44 @@
+<view class="page">
+  <view class="header">
+    <view class="title">订单状态</view>
+    <view class="sub">订单号 {{orderNo}}</view>
+  </view>
+
+  <view a:if="{{notice}}" class="notice {{noticeClass}}">{{notice}}</view>
+
+  <view a:if="{{loading}}" class="center">加载中…</view>
+
+  <block a:if="{{!loading && order}}">
+    <view class="card">
+      <view class="big pri">{{order.status_label}}</view>
+      <view class="steps">
+        <view class="step {{stepDone[0] ? 'on' : ''}}">已下单</view>
+        <view class="step {{stepDone[1] ? 'on' : ''}}">已支付</view>
+        <view class="step {{stepDone[2] ? 'on' : ''}}">制作中</view>
+        <view class="step {{stepDone[3] ? 'on' : ''}}">已完成</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row" a:for="{{items}}" a:key="name">
+        <view>{{item.name}} × {{item.quantity}}</view>
+        <view>￥{{item.subtotal}}</view>
+      </view>
+      <view class="row">
+        <view>合计</view>
+        <view class="pri">￥{{order.pay_amount}}</view>
+      </view>
+      <view a:if="{{order.table_no}}" class="row">
+        <view>桌号</view>
+        <view>{{order.table_no}}</view>
+      </view>
+    </view>
+
+    <view a:if="{{order.status === 'placed'}}" class="btn-main {{paying ? 'disabled' : ''}}" onTap="onPay">
+      {{paying ? '支付处理中…' : '立即支付（支付宝）'}}
+    </view>
+    <view a:if="{{order.status === 'placed'}}" class="btn-ghost" onTap="onConfirmTap">
+      我已支付，刷新状态
+    </view>
+  </block>
+</view>

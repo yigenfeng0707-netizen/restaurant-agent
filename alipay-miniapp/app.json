@@ -1,0 +1,12 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/order/order"
+  ],
+  "window": {
+    "defaultTitle": "扫码点餐",
+    "titleBarColor": "#ff6b3d",
+    "backgroundColor": "#f5f6fa",
+    "allowsBounceVertical": "NO"
+  }
+}

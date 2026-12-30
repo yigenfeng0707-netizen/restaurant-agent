@@ -1,0 +1,49 @@
+<view class="page">
+  <view class="header">
+    <view class="title">{{storeName}}</view>
+    <view class="sub">{{subTitle}}</view>
+  </view>
+
+  <view a:if="{{notice}}" class="notice {{noticeClass}}">{{notice}}</view>
+
+  <view class="cats">
+    <view class="cat" a:for="{{categories}}" a:key="name">{{item.name}}</view>
+  </view>
+
+  <view class="sec" a:for="{{categories}}" a:for-item="cat" a:key="name">
+    <view class="sec-title">{{cat.name}}</view>
+    <view class="dish" a:for="{{cat.items}}" a:for-item="it" a:key="id">
+      <view class="info">
+        <view class="name">{{it.name}}</view>
+        <view class="price">￥{{it.price}}</view>
+      </view>
+      <view class="stepper">
+        <view class="step-btn" onTap="onMinus" data-id="{{it.id}}">−</view>
+        <view class="qty">{{it.qty}}</view>
+        <view class="step-btn plus" onTap="onPlus" data-id="{{it.id}}">+</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="footer">
+    <view class="sum">
+      <view class="amt">￥{{total}}</view>
+      <view class="cnt">{{countText}}</view>
+    </view>
+    <view class="submit {{count > 0 ? '' : 'disabled'}}" onTap="openConfirm">去下单</view>
+  </view>
+
+  <view a:if="{{showConfirm}}" class="mask" onTap="closeConfirm">
+    <view class="sheet" onTap="noop">
+      <view class="sheet-title">确认订单</view>
+      <view class="seg">
+        <view class="seg-item {{pickup === 'dine_in' ? 'on' : ''}}" data-v="dine_in" onTap="onPickup">堂食</view>
+        <view class="seg-item {{pickup === 'takeout' ? 'on' : ''}}" data-v="takeout" onTap="onPickup">打包带走</view>
+      </view>
+      <view class="label">备注（口味、忌口等，选填）</view>
+      <textarea class="note" value="{{note}}" onInput="onNote" placeholder="如：少辣、不要香菜" />
+      <view a:if="{{msg}}" class="notice err">{{msg}}</view>
+      <view class="submit-btn" onTap="submitOrder">{{submitting ? '提交中…' : '提交订单'}}</view>
+    </view>
+  </view>
+</view>

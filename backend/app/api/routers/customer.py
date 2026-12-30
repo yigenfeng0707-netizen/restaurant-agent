@@ -130,13 +130,13 @@ async def public_menu(store_id: int) -> dict:
     }
 
 
-@router.post("/session", summary="扫码进入（换取顾客会话令牌）")
-async def create_session(body: dict) -> dict:
+async def _issue_session(
+    store_id: int, table_no: str | None, extra_claims: dict | None = None
+) -> dict:
+    """签发顾客会话令牌（scope=customer，2 小时）。"""
     from app.db.session import AsyncSessionFactory
     from app.models.tenant import Store
 
-    store_id = int(body.get("store_id") or 0)
-    table_no = str(body.get("table_no") or "").strip()[:32] or None
     if store_id <= 0:
         raise HTTPException(400, "缺少 store_id")
     async with AsyncSessionFactory() as session:
@@ -152,6 +152,7 @@ async def create_session(body: dict) -> dict:
             "cid": cid,
             "table_no": table_no,
             "scope": CUSTOMER_SCOPE,
+            **(extra_claims or {}),
         },
         expires_minutes=SESSION_MINUTES,
     )
@@ -161,6 +162,54 @@ async def create_session(body: dict) -> dict:
         "store": {"store_id": store.id, "name": store.name, "status": store.status},
         "table_no": table_no,
     }
+
+
+@router.post("/session", summary="扫码进入（换取顾客会话令牌）")
+async def create_session(body: dict) -> dict:
+    store_id = int(body.get("store_id") or 0)
+    table_no = str(body.get("table_no") or "").strip()[:32] or None
+    return await _issue_session(store_id, table_no)
+
+
+@router.post("/wechat/session", summary="微信小程序顾客登录（wx.login code → openid → 顾客会话）")
+async def create_wechat_session(body: dict) -> dict:
+    """微信小程序内 wx.login 的 code 换 openid，签带 wx_openid 的顾客会话（用于 JSAPI 支付）。"""
+    from app.service.wechat_svc import code2session
+
+    store_id = int(body.get("store_id") or 0)
+    table_no = str(body.get("table_no") or "").strip()[:32] or None
+    code = str(body.get("code") or "").strip()
+    if not code:
+        raise HTTPException(400, "缺少 code")
+    try:
+        identity = await code2session(code)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+    data = await _issue_session(store_id, table_no, {"wx_openid": identity["openid"]})
+    data["mock"] = bool(identity.get("mock"))
+    return data
+
+
+@router.post("/alipay/session", summary="支付宝小程序顾客登录（my.getAuthCode → user_id → 顾客会话）")
+async def create_alipay_session(body: dict) -> dict:
+    """支付宝小程序 my.getAuthCode(auth_base) 的 authCode 换 user_id，签带 alipay_user_id 的会话。"""
+    from app.service.pay_svc import alipay_mini_user
+
+    store_id = int(body.get("store_id") or 0)
+    table_no = str(body.get("table_no") or "").strip()[:32] or None
+    auth_code = str(body.get("auth_code") or "").strip()
+    if not auth_code:
+        raise HTTPException(400, "缺少 auth_code")
+    try:
+        identity = await alipay_mini_user(auth_code)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+    data = await _issue_session(
+        store_id, table_no, {"alipay_user_id": identity["user_id"]}
+    )
+    data["alipay_user_id"] = identity["user_id"]
+    data["mock"] = bool(identity.get("mock"))
+    return data
 
 
 @router.post("/orders", summary="提交订单（扫码点餐）")
@@ -350,9 +399,26 @@ async def create_order_payment(
             order.id,
             tenant_id=int(claims["tenant_id"]),
             channel=channel,
-            # 微信 JSAPI 需要 payer.openid：小程序内支付时由服务端会话提供；H5 演示可从入参带入
-            openid=str(body.get("openid") or "") or None,
+            # 微信 JSAPI 需要 payer.openid：微信小程序会话（wx_openid claim）自动带入，H5 可从入参带入
+            openid=str(body.get("openid") or claims.get("wx_openid") or "") or None,
+            # 支付宝小程序支付需要 buyer_id（user_id）：支付宝小程序会话（alipay_user_id claim）自动带入
+            buyer_id=str(body.get("buyer_id") or claims.get("alipay_user_id") or "") or None,
         )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from None
+
+
+@router.post("/orders/{order_id}/payment/confirm", summary="主动查单确认支付结果（回调不可达时兜底）")
+async def confirm_order_payment(
+    order_id: int, claims: Annotated[dict, Depends(customer_session)]
+) -> dict:
+    from app.service.pay_svc import sync_payment_status
+
+    order, _ = await _own_order(claims, order_id)
+    try:
+        return await sync_payment_status(order.id, tenant_id=int(claims["tenant_id"]))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     except RuntimeError as exc:
