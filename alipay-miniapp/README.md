@@ -1,25 +1,21 @@
-# 顾客端支付宝小程序（扫码点餐）
+# 云上效率助手（支付宝小程序 · 工具壳 v1.0）
 
-配合 `restaurant-agent` 后端 `/api/v1/customer/*` 使用的支付宝小程序工程，
-可在「支付宝开放平台 → 小程序 → 开发者工具」直接导入本目录。
+> 主体升级前的合规版本：备案申报为「个人主体 · 信息查询工具」，因此当前包内只含
+> 纯工具功能（今日速览 / 本地便签 / 文本统计），**不含任何点餐与经营内容**。
+> 点餐版完整代码保留在 git 历史（`feat(pay)` 系列），升级个体工商户后恢复。
 
 > 已在支付宝开放平台创建小程序：**餐饮门店智能体**，AppID `2021007140619094`。
 > 接口加签（密钥模式 RSA2）已完成，应用私钥/支付宝公钥保存在本地 `.alipay-keys/`（已 gitignore），
 > 用 `python scripts/apply_alipay_env.py` 写入 `backend/.env`。
 > 待办：服务器域名白名单（需同意扫描协议）、小程序信息与类目、备案、隐私政策。
 
-## 功能
+## 功能（v1.0 工具壳）
 
-1. 扫码/带参进入：`store_id`、`table_no` 可由启动参数带入（默认 `store_id=1`）
-2. 登录：`my.getAuthCode({scopes: 'auth_base'})` → `POST /api/v1/customer/alipay/session`
-   （服务端用 `alipay.system.oauth.token` 换 `user_id` 并写入顾客会话），失败自动回落匿名扫码会话
-3. 菜单与购物车：公开菜单（仅在售）→ 加减菜品 → 堂食/打包 + 备注 → 提交订单
-4. 支付：`POST /api/v1/customer/orders/{id}/payment {channel:"alipay"}`
-   - `RA_ALIPAY_PAY_MODE=mini`：服务端调 `alipay.trade.create`（buyer_id = 支付宝 user_id）返回 `trade_no`，
-     小程序端用 `my.tradePay({tradeNO})` 拉起支付宝收银台
-   - 支付完成后调用 `POST /api/v1/customer/orders/{id}/payment/confirm` 主动查单兜底
-   - 未配置商户凭据（非生产）：自动降级 mock 模拟支付，便于联调
-5. 订单状态 5 秒轮询（已下单/已支付/制作中/已完成）
+1. 今日速览：日期/星期/便签数量展示
+2. 快速便签：本地存储增删（不上传任何数据）
+3. 文本统计：字数 / 非空行数实时统计
+
+与备案申报内容一致：页面展示、信息查询与数据统计，不涉及经营性服务。
 
 ## 支付宝开放平台配置步骤
 

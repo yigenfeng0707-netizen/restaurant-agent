@@ -1,11 +1,10 @@
 {
   "pages": [
-    "pages/index/index",
-    "pages/order/order"
+    "pages/index/index"
   ],
   "window": {
-    "defaultTitle": "扫码点餐",
-    "titleBarColor": "#ff6b3d",
+    "defaultTitle": "云上效率助手",
+    "titleBarColor": "#4f6ef2",
     "backgroundColor": "#f5f6fa",
     "allowsBounceVertical": "NO"
   }
