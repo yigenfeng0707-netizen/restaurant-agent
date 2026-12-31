@@ -30,7 +30,7 @@
 - [ ] 🟡 全链路 HTTPS/HSTS/TLS1.2+ —— 需网关/负载均衡人工验收
 - [x] 🟡 TOTP 强制开启 —— 2FA 绑定闭环已 E2E（bind 端点 + challenge 隔离 + BYTEA secret），**强制策略需运营后台配置**
 - [x] ✅ JWT 无 alg=none（PyJWT 固定 HS256）；refresh type 校验（`decode_token(expected_type=)`）；challenge scope=2fa 不可当 access（deps 拦截，E2E 验证）
-- [ ] 🟡 越权测试 A 租户访问 B 租户 403 —— 租户行级过滤有单测（test_tenant_isolation），**需专项渗透用例**
+- [x] ✅ 越权测试 A 租户访问 B 租户 404/空集 —— 专项用例 `tests/unit/test_cross_tenant_api.py`（门店读写 404、菜品/订单/评价/下钻空集、订单流转 404 且 B 状态未被改；对照 B 可见自身数据）
 - [x] ✅ tenant_id 行级过滤强制 —— `app/db/tenant.py` do_orm_execute + before_flush，单测覆盖
 - [x] 🟡 凭证加密隔离 —— AAD 域隔离（tenant+channel）；独立 key_id 列已支持
 
@@ -65,9 +65,11 @@
 
 | 口径 | 数量 |
 |---|---|
-| ✅ 已自动验证 | 18 |
-| 🟡 待生产人工验收 | 15（手机号同意/隐私授权前端接入后点亮） |
+| ✅ 已自动验证 | 17 |
+| 🟡 待生产人工验收 | 18（含已代码验证、待生产复核项） |
 | ⬜ 未实施 | 0 |
+
+**2026-12-31 更新**：越权专项 `tests/unit/test_cross_tenant_api.py` 落地（A 租户访问 B 租户 404/空集，且修复 tenant_admin 缺 review:read/write 权限）；webhook 路由改为按 platform_accounts.app_id 查表。
 
 **2026-12-24 更新（P12 代码侧补充）**：`phone_consent_at` 独立同意列 + consent 接口、审计账号矩阵 DDL + 语义单测、CVE 基线（CI Trivy + dependabot）、恢复演练脚本修复并实跑全绿。
 

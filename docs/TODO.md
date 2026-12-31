@@ -74,7 +74,9 @@
 - ✅ `platforms/adapters/cashier.py`：POS CSV 导入校验（金额/数量/时间窗/表头）
 - ✅ 回调主流程：webhook 路由（验签→双层幂等→解析→落库→入队→ACK）
   - 修复：IdempotencyKey.created_at 无默认值导致回调落库 500（Core pg_insert 不触发 ORM default）
-  - 已知限制：webhook 的门店路由暂为 dev 硬编码 (1,1)，生产需按 app_id/ToUserName 查 platform_accounts
+  - ✅ webhook 门店路由已按 platform_accounts.app_id 查表（app/platforms/route.py）：
+    微信 ToUserName / 美团 X-App-Id / 抖音 payload.app_id；未命中非生产回退 (1,1)、生产 404 fail-closed；
+    顺带修复 tenant_admin 缺 review:read/review:write 权限导致店长打不开评价工作台
 - ✅ 轮询调度：分片错峰（20 槽）+ 游标 + 退避（tasks/scheduler + order_pull/review_sync）
 - ✅ 降级模式：健康状态机 + 仅记录模式 + 恢复补同步（platforms/degrade.py）
 - ✅ Mock 适配器 + 适配器工厂（platforms/mock.py）

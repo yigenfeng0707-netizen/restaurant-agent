@@ -56,6 +56,8 @@ PERMISSIONS = {
         "session:read",
         "order:read",
         "order:write",
+        "review:read",
+        "review:write",
         "menu:write",
         "store:write",
         "staff:read",
