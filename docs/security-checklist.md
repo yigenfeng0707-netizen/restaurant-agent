@@ -14,7 +14,7 @@
 ## 脱敏与接口
 
 - [x] ✅ 出参 mask + 响应中间件单测 —— `test_masking_middleware_masks_response`（含嵌套）
-- [ ] 🟡 压测样本无 11 位手机号明文 —— 需生产压测后跑 PII 扫描脚本（当前 `core/logging.py` 日志侧已覆盖）
+- [ ] 🟡 压测样本无 11 位手机号明文 —— 扫描脚本已就绪 `backend/scripts/pii_scan.py`（手机号/身份证，输出脱敏，命中退出码 1，单测 test_pii_scan）；**待生产压测后对样本/日志执行一次**（`python -m scripts.pii_scan <路径>`）
 - [x] 🟡 明文接口三重声明 —— 导出接口有 `plaintext_pii` 语义 + TOTP 二次确认 + 审计（admin/business.py），**需渗透复核**
 
 ## 日志与审计
