@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+# CI 以 `pytest` 命令运行（非 python -m pytest），backend 根目录不在 sys.path，需显式加入
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
 
 def test_scan_text_detects_plaintext_and_ignores_masked():  # type: ignore[no-untyped-def]
     from scripts.pii_scan import scan_text
