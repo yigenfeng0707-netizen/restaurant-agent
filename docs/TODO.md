@@ -98,7 +98,7 @@
 - ✅ tenant_svc / billing_svc / quota_svc / session_svc / audit_svc / notify_svc
 - ✅ kb_svc / report_svc / forecast_svc / sync_svc（薄封装委托 rag/ 与 tasks/jobs/）
 - ✅ 导出审批流（申请/审批 + TOTP 二次确认 + L4 明文硬阻断，admin/business.py）
-- ⬜ 顾客权利请求工具（查询/更正/删除留痕）→ 移入 P8
+- ✅ 顾客权利请求工具（查询/更正/删除留痕）→ 已在 P8 完成（privacy_svc + admin/privacy + 10 单测）
 - ✅ RBAC + TOTP + JWT 依赖注入（api/deps.py）
 
 ## P7 API 层 ✅
@@ -325,7 +325,7 @@
   `/miniapp/menu` + `/menu/{id}/availability`（售罄/恢复）、`/store/status` 查改（营业/打烊）；
   H5 与原生小程序均新增「订单」页，H5 增「菜品」页；租户 staff 与 miniapp scope 追加
   order:read/write、menu:write、store:write 权限
-- ⬜ 顾客端（C 端）页面与服务端 code2session 正式接入（当前仅微信消息回调，无 C 端 UI）
+- ✅ 顾客端 C 端 H5 + 服务端 code2session 接入（见「顾客端扫码点餐 / 云打印 / 微信登录」节）
 - ⬜ 生产侧：平台角色账号初始化（platform_ops/platform_founder）与首登改密演练
 
 ### 门店端 P1：经营下钻 / 评价 / 员工分权 ✅
