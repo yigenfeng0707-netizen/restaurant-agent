@@ -83,7 +83,11 @@ async def _handle_text(parsed: dict) -> str:
     from app.core.redis import get_redis
     from app.tasks.queue import enqueue_session_message
 
-    tenant_id, store_id = _route_store(parsed.get("ToUserName", ""))
+    route = await _route_store(parsed.get("ToUserName", ""))
+    if route is None:
+        logger.warning("微信回调来源账号未登记，拒绝处理", to_user=parsed.get("ToUserName", "")[:24])
+        return PlainTextResponse("unknown account", status_code=404)  # type: ignore[return-value]
+    tenant_id, store_id = route
     platform_msg_id = parsed.get("MsgId", "")
     if not platform_msg_id:
         return ""
@@ -133,9 +137,15 @@ async def _handle_text(parsed: dict) -> str:
     return ""
 
 
-def _route_store(to_user: str) -> tuple[int, int]:
-    """按接收方账号路由到租户/门店（dev 环境默认租户 1 门店 1，生产由 platform_accounts 查询）。"""
-    return 1, 1
+async def _route_store(to_user: str) -> tuple[int, int] | None:
+    """按接收方账号（ToUserName = 公众号原始 ID）路由到租户/门店。
+
+    查 platform_accounts(platform='wechat_mp', app_id=ToUserName)；未登记时非生产回退 (1,1)，
+    生产 fail-closed 返回 None。
+    """
+    from app.platforms.route import resolve_webhook_store
+
+    return await resolve_webhook_store("wechat_mp", to_user)
 
 
 def _customer_salt() -> str:

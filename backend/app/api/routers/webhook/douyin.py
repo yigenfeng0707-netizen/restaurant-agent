@@ -65,11 +65,19 @@ async def callback(
         return JSONResponse({"code": 0, "message": ""})
 
     event_type = payload.get("event_type", "review")
+    from app.platforms.route import resolve_webhook_store
+
+    app_id = str(payload.get("app_id") or data.get("app_id") or request.headers.get("X-App-Id") or "")
+    route = await resolve_webhook_store("douyin_wm", app_id)
+    if route is None:
+        logger.warning("抖音回调来源账号未登记，拒绝处理", app_id=app_id[:24])
+        return JSONResponse({"code": 1, "message": "unknown app"}, status_code=404)
+    tenant_id, store_id = route
     await enqueue_session_message(get_redis(), {
         "msg_id": idem,
         "trace_id": f"dy-{msg_id}",
-        "tenant_id": 1,
-        "store_id": 1,
+        "tenant_id": tenant_id,
+        "store_id": store_id,
         "channel": "douyin",
         "event_type": event_type,
         "customer": {"customer_hash": ""},

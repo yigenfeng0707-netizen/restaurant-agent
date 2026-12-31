@@ -64,7 +64,14 @@ async def callback(
         return JSONResponse({"code": 0, "message": "ok"})  # 重复投递：ACK
 
     event_type = payload.get("event_type", "order_new")
-    tenant_id, store_id = 1, 1  # 由 app_id → platform_accounts 路由（生产查表）
+    from app.platforms.route import resolve_webhook_store
+
+    app_id = x_app_id or str(payload.get("app_id") or "")
+    route = await resolve_webhook_store("meituan", app_id)
+    if route is None:
+        logger.warning("美团回调来源账号未登记，拒绝处理", app_id=app_id[:24])
+        return JSONResponse({"code": 1, "message": "unknown app"}, status_code=404)
+    tenant_id, store_id = route
     await enqueue_session_message(get_redis(), {
         "msg_id": idem,
         "trace_id": f"mt-{msg_id}",
