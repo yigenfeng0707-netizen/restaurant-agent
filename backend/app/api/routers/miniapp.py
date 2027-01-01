@@ -471,6 +471,51 @@ async def resolve_handoff(ticket_id: int, body: dict, principal: Annotated[Princ
     return {"ok": True}
 
 
+# ---------- 动作提案账本（阶段 1：模型只提案，店主确认后确定性执行） ----------
+
+
+@router.get("/proposals", summary="动作提案列表（预订/退款，待店长确认）")
+async def list_action_proposals(
+    principal: Annotated[Principal, Depends(require_perm("ticket:read"))],
+    store_id: int | None = None,
+    status: str = "pending",
+) -> dict:
+    from app.service.proposal_svc import list_proposals
+
+    tenant_id = require_tenant_id(principal)
+    items = await list_proposals(tenant_id=tenant_id, store_id=store_id, status=status)
+    return {"items": items}
+
+
+@router.post("/proposals/{proposal_id}/decide", summary="店主确认/拒绝动作提案（确认执行需二次确认）")
+async def decide_action_proposal(
+    proposal_id: int,
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("ticket:read"))],
+) -> dict:
+    from app.service.proposal_svc import decide_proposal
+
+    tenant_id = require_tenant_id(principal)
+    approve = body.get("approve")
+    if approve is None:
+        raise HTTPException(400, "缺少 approve 参数")
+    confirm = body.get("confirm") is True
+    if approve and not confirm:
+        raise HTTPException(400, "确认执行需二次确认（confirm=true）")
+    store_id = body.get("store_id")
+    result = await decide_proposal(
+        proposal_id,
+        tenant_id=tenant_id,
+        store_id=int(store_id) if store_id is not None else None,
+        approve=bool(approve),
+        actor_id=principal.user_id or None,
+        confirm=confirm,
+    )
+    if not result.get("ok"):
+        raise HTTPException(400, str(result.get("error") or "操作失败"))
+    return result
+
+
 # ---------- 订单工作台 / 菜品 / 营业状态 ----------
 
 # 门店可执行的状态流转（与 orders_status_check 的状态集一致）

@@ -78,6 +78,14 @@ class Settings(BaseSettings):
     scnet_output_price_per_1k: float = 0.006
     enable_mock_llm: bool = True  # dev/staging 默认 mock，避免无资质时调用真实厂商
 
+    # ---- 有界工具循环（阶段 1：tool_calls + 提案审批）----
+    tool_loop_enabled: bool = True
+    tool_loop_max_steps: int = 4
+    tool_loop_timeout_sec: float = 25.0
+    tool_loop_max_tokens: int = 2500
+    tool_timeout_sec: float = 5.0
+    proposal_ttl_sec: int = 7200
+
     # ---- 配额（方案 9.2） ----
     quota_reset_day: int = 1          # 每月 1 日重置
     store_daily_turn_limit: int = 500  # 单店单日交互上限（轮）

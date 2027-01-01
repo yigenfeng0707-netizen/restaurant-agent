@@ -134,6 +134,8 @@ class LLMGateway:
         max_tokens: int = 512,
         temperature: float = 0.0,
         no_cache: bool = False,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict | None = None,
     ) -> ChatResponse:
         await router.refresh_if_stale()  # 评审债务：路由表 60s 热加载
         route = router.get_route(scene)
@@ -143,9 +145,9 @@ class LLMGateway:
         if quota_level == "limited" and route.priority == "low":
             raise QuotaExhaustedError(tenant_id)
 
-        # 缓存（仅确定性输出）
+        # 缓存（仅确定性输出；带 tools 的调用有工具执行副作用/时效数据，禁用缓存）
         cache_key = None
-        if not no_cache and temperature == 0 and route.cache_ttl_sec > 0:
+        if not no_cache and not tools and temperature == 0 and route.cache_ttl_sec > 0:
             cache_key = build_cache_key(scene, tenant_id, store_id, messages, kb_version)
             hit = await response_cache.get(cache_key)
             if hit:
@@ -183,11 +185,13 @@ class LLMGateway:
                 try:
                     resp = await provider.chat(
                         ChatRequest(
-                            messages=[{"role": m["role"], "content": m["content"]} for m in messages],  # type: ignore[arg-type]
+                            messages=messages,  # type: ignore[arg-type]
                             model=model,
                             temperature=temperature,
                             max_tokens=max_tokens,
                             timeout=15.0,
+                            tools=tools,
+                            tool_choice=tool_choice,
                         )
                     )
                 finally:

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import AsyncIterator
 
@@ -25,6 +26,7 @@ from app.llm.gateway.providers.base import (
     ProviderError,
     ProviderErrorCode,
     ProviderProfile,
+    ToolCall,
     Usage,
 )
 
@@ -88,7 +90,14 @@ class MockProvider:
     name = "mock"
 
     async def chat(self, req: ChatRequest) -> ChatResponse:
-        text = self._render(req)
+        tool_call: ToolCall | None = None
+        if req.tools:
+            last_role = req.messages[-1].role if req.messages else ""
+            if last_role != "tool":
+                tool_call = self._mock_tool_call(req)
+            text = "" if tool_call is not None else "已根据查询结果为您处理，请稍候。（mock）"
+        else:
+            text = self._render(req)
         prompt_tokens = sum(len(m.content) // 3 or 1 for m in req.messages)
         completion_tokens = len(text) // 3 or 1
         return ChatResponse(
@@ -100,8 +109,36 @@ class MockProvider:
             ),
             model="mock-1",
             provider=self.name,
-            finish_reason="stop",
+            finish_reason="tool_calls" if tool_call is not None else "stop",
+            tool_calls=[tool_call] if tool_call is not None else [],
         )
+
+    def _mock_tool_call(self, req: ChatRequest) -> ToolCall | None:
+        """确定性工具调用：取首个工具，按 JSON Schema 的 required 字段填最小合法参数。"""
+        tools = req.tools or []
+        if not tools:
+            return None
+        fn = tools[0].get("function") or {}
+        name = str(fn.get("name") or "")
+        if not name:
+            return None
+        schema = fn.get("parameters") or {}
+        props = schema.get("properties") or {}
+        required = schema.get("required") or []
+        last_user = next((m.content for m in reversed(req.messages) if m.role == "user"), "")
+        args: dict[str, object] = {}
+        for key in required:
+            spec = props.get(key) or {}
+            typ = spec.get("type", "string")
+            if typ == "integer":
+                args[key] = 2
+            elif typ == "number":
+                args[key] = 1.0
+            elif typ == "boolean":
+                args[key] = True
+            else:
+                args[key] = last_user[:30] or "测试"
+        return ToolCall(id="call_mock_1", name=name, arguments=json.dumps(args, ensure_ascii=False))
 
     async def chat_stream(self, req: ChatRequest) -> AsyncIterator[str]:
         yield self._render(req)

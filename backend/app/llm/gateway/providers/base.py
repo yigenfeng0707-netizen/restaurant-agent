@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -16,9 +17,22 @@ import httpx
 from pydantic import BaseModel, Field
 
 
+class ToolCall(BaseModel):
+    """模型发起的工具调用（OpenAI 与 Anthropic 协议统一结构）。"""
+
+    id: str
+    name: str
+    arguments: str = "{}"  # JSON 字符串（OpenAI 风格；Anthropic 由 input 序列化而来）
+
+
 class ChatMessage(BaseModel):
     role: str = Field(description="system|user|assistant|tool")
-    content: str
+    content: str = ""
+    # 仅 assistant 使用：OpenAI 线格式 [{"id","type":"function","function":{"name","arguments"}}]
+    tool_calls: list[dict[str, Any]] | None = None
+    # 仅 role=tool 使用：对应 assistant tool_call 的 id
+    tool_call_id: str | None = None
+    name: str | None = None
 
 
 class ChatRequest(BaseModel):
@@ -31,6 +45,9 @@ class ChatRequest(BaseModel):
     retry: int = 2
     retry_backoff: float = 0.8
     user: str | None = None
+    # OpenAI 风格工具声明 [{"type":"function","function":{name,description,parameters}}]
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: str | dict[str, Any] | None = None
 
 
 class Usage(BaseModel):
@@ -47,6 +64,7 @@ class ChatResponse(BaseModel):
     model: str
     provider: str
     finish_reason: str = "stop"
+    tool_calls: list[ToolCall] = Field(default_factory=list)
     raw: dict | None = None
 
 
@@ -136,13 +154,17 @@ class OpenAICompatProvider:
     async def chat(self, req: ChatRequest) -> ChatResponse:
         payload: dict[str, Any] = {
             "model": self._resolve_model(req.model),
-            "messages": [m.model_dump() for m in req.messages],
+            "messages": [m.model_dump(exclude_none=True) for m in req.messages],
             "temperature": req.temperature,
             "max_tokens": req.max_tokens,
             "stream": False,
         }
         if req.user:
             payload["user"] = req.user
+        if req.tools:
+            payload["tools"] = req.tools
+            if req.tool_choice is not None:
+                payload["tool_choice"] = req.tool_choice
         payload.update(self.profile.extra_body)
 
         last_err: Exception | None = None
@@ -182,12 +204,23 @@ class OpenAICompatProvider:
             usage.total_tokens = usage.prompt_tokens + len(content) // 3
             usage.completion_tokens = usage.completion_tokens or len(content) // 3
             usage.estimated = True
+        tool_calls: list[ToolCall] = []
+        for i, tc in enumerate(msg.get("tool_calls") or []):
+            fn = tc.get("function") or {}
+            tool_calls.append(
+                ToolCall(
+                    id=str(tc.get("id") or f"call_{i}"),
+                    name=str(fn.get("name") or ""),
+                    arguments=str(fn.get("arguments") or "{}"),
+                )
+            )
         return ChatResponse(
             content=msg.get("content") or "",
             usage=usage,
             model=raw.get("model", model),
             provider=self.profile.name,
             finish_reason=choice.get("finish_reason", "stop"),
+            tool_calls=tool_calls,
         )
 
     async def chat_stream(self, req: ChatRequest) -> AsyncIterator[str]:
@@ -273,17 +306,82 @@ class AnthropicCompatProvider:
         rest = [m for m in messages if m.role != "system"]
         return system, rest
 
+    @staticmethod
+    def _to_anthropic_messages(messages: list[ChatMessage]) -> list[dict[str, Any]]:
+        """OpenAI 线格式 → Anthropic Messages 线格式（tool_use / tool_result 块）。"""
+        out: list[dict[str, Any]] = []
+        for m in messages:
+            if m.role == "tool":
+                block = {
+                    "type": "tool_result",
+                    "tool_use_id": m.tool_call_id or "",
+                    "content": m.content or "",
+                }
+                if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list):
+                    out[-1]["content"].append(block)
+                else:
+                    out.append({"role": "user", "content": [block]})
+                continue
+            if m.role == "assistant":
+                if m.tool_calls:
+                    blocks: list[dict[str, Any]] = []
+                    if m.content:
+                        blocks.append({"type": "text", "text": m.content})
+                    for tc in m.tool_calls:
+                        fn = tc.get("function") or {}
+                        raw_args = fn.get("arguments") or "{}"
+                        try:
+                            input_obj = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                        except (ValueError, TypeError):
+                            input_obj = {}
+                        blocks.append(
+                            {
+                                "type": "tool_use",
+                                "id": tc.get("id") or "",
+                                "name": fn.get("name") or "",
+                                "input": input_obj if isinstance(input_obj, dict) else {},
+                            }
+                        )
+                    out.append({"role": "assistant", "content": blocks})
+                else:
+                    out.append({"role": "assistant", "content": m.content or ""})
+                continue
+            out.append({"role": "user", "content": m.content or ""})
+        return out
+
+    @staticmethod
+    def _to_anthropic_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = []
+        for t in tools:
+            fn = t.get("function") or {}
+            result.append(
+                {
+                    "name": fn.get("name") or "",
+                    "description": fn.get("description") or "",
+                    "input_schema": fn.get("parameters") or {"type": "object", "properties": {}},
+                }
+            )
+        return result
+
     async def chat(self, req: ChatRequest) -> ChatResponse:
         system, msgs = self._split_system(req.messages)
         payload: dict[str, Any] = {
             "model": self._resolve_model(req.model),
             "max_tokens": req.max_tokens,
             "temperature": req.temperature,
-            "messages": [m.model_dump() for m in msgs],
+            "messages": self._to_anthropic_messages(msgs),
             "stream": False,
         }
         if system:
             payload["system"] = system
+        if req.tools:
+            payload["tools"] = self._to_anthropic_tools(req.tools)
+            if req.tool_choice == "auto":
+                payload["tool_choice"] = {"type": "auto"}
+            elif req.tool_choice == "required":
+                payload["tool_choice"] = {"type": "any"}
+            elif isinstance(req.tool_choice, dict) and req.tool_choice.get("name"):
+                payload["tool_choice"] = {"type": "tool", "name": req.tool_choice["name"]}
         payload.update(self.profile.extra_body)
 
         last_err: Exception | None = None
@@ -312,6 +410,16 @@ class AnthropicCompatProvider:
         content = "".join(
             block.get("text", "") for block in raw.get("content", []) if block.get("type") == "text"
         )
+        tool_calls: list[ToolCall] = []
+        for i, block in enumerate(raw.get("content", [])):
+            if block.get("type") == "tool_use":
+                tool_calls.append(
+                    ToolCall(
+                        id=str(block.get("id") or f"toolu_{i}"),
+                        name=str(block.get("name") or ""),
+                        arguments=json.dumps(block.get("input") or {}, ensure_ascii=False),
+                    )
+                )
         usage_raw = raw.get("usage") or {}
         prompt_tokens = usage_raw.get("input_tokens", 0)
         completion_tokens = usage_raw.get("output_tokens", 0)
@@ -329,6 +437,7 @@ class AnthropicCompatProvider:
             model=raw.get("model", model),
             provider=self.profile.name,
             finish_reason=raw.get("stop_reason", "stop"),
+            tool_calls=tool_calls,
         )
 
     async def chat_stream(self, req: ChatRequest) -> AsyncIterator[str]:

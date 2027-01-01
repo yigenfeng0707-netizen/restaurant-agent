@@ -22,7 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.classification import DataLevel
 from app.db.base import Base
-from app.db.mixins import TimestampMixin
+from app.db.mixins import TenantScopedMixin, TimestampMixin
 
 
 class LlmRoute(Base, TimestampMixin):
@@ -175,7 +175,41 @@ class ForecastAccuracy(Base):
     )
 
 
+class ActionProposal(Base, TimestampMixin, TenantScopedMixin):
+    """动作提案账本：模型只提案，店主确认后由确定性服务执行（阶段 1 分级自治）。
+
+    模型不得直接写资金/预订数据；propose_* 工具仅创建 pending 提案，含参数快照、
+    幂等键与过期时间；店主在小程序二次确认后执行并写审计。
+    """
+
+    __tablename__ = "action_proposals"
+    __data_level_default__ = DataLevel.L2
+    __data_level__ = {"payload": DataLevel.L3, "result": DataLevel.L3}
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    store_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    session_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    customer_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    action_type: Mapped[str] = mapped_column(String(32), nullable=False)  # reservation | refund
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    result: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="action_proposals_tenant_idem_key"),
+        CheckConstraint(
+            "status IN ('pending','approved','rejected','expired','failed')",
+            "action_proposals_status_check",
+        ),
+    )
+
+
 __all__ = [
+    "ActionProposal",
     "ForecastAccuracy",
     "GuardrailAudit",
     "GuardrailRule",

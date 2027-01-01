@@ -22,6 +22,7 @@ from app.agent.intent import classify
 from app.agent.router import pick
 from app.agent.skills import SkillResult, get_skill
 from app.agent.state import DialogContext, append_turn, load_state, save_tenant_ctx
+from app.config import get_settings
 from app.core.exceptions import RateLimitedError
 from app.core.logging import get_logger
 from app.core.ratelimit import RateLimiter
@@ -35,6 +36,10 @@ logger = get_logger("app.agent.orchestrator")
 
 # 护栏命中时 AgentReply.guardrail_hit 取值
 _GUARDRAIL_HIT_BLOCKED = "blocked"
+
+# 阶段 1：启用有界工具循环的技能（consult/chitchat→kb_qa，reserve→reservation）；
+# complaint/urge/escalate/ops 保持既有确定性技能路径，逐步灰度。
+TOOL_LOOP_SKILLS = frozenset({"kb_qa", "reservation"})
 
 
 class Retriever(Protocol):
@@ -358,12 +363,42 @@ async def handle(msg: dict[str, Any], retriever: Retriever | None = None) -> dic
             "fallback": False,
         }
 
-    # 5. 技能执行（模型故障降级话术库直答）
+    # 5. 技能执行（阶段 1：优先有界工具循环；不可用/超时回退既有技能；模型故障降级话术库）
+    settings = get_settings()
     skill_fn = get_skill(skill_name) or get_skill("kb_qa")
     skill_result: SkillResult | None = None
     fallback_mode = False
+    tool_loop_used = False
     try:
-        skill_result = await skill_fn(ctx, tenant_ctx)
+        if settings.tool_loop_enabled and skill_name in TOOL_LOOP_SKILLS:
+            from app.agent.tool_loop import run_tool_loop
+
+            try:
+                loop_res = await run_tool_loop(ctx, tenant_ctx)
+            except (AllProvidersDownError, QuotaExhaustedError):
+                raise
+            except Exception as e:
+                logger.warning(
+                    "工具循环异常，回退既有技能", trace_id=trace_id, skill=skill_name, error=str(e)
+                )
+                loop_res = None
+            if loop_res is not None and not loop_res.fallback and loop_res.text:
+                skill_result = SkillResult(
+                    text=loop_res.text,
+                    usage_tokens=loop_res.usage_tokens,
+                    need_handoff=loop_res.handoff,
+                    handoff_reason=loop_res.handoff_reason,
+                    meta={
+                        "tool_loop": True,
+                        "tools": loop_res.tool_names,
+                        "steps": loop_res.steps,
+                        "proposal_ids": loop_res.proposal_ids,
+                        "notify_owner": loop_res.notify_owner,
+                    },
+                )
+                tool_loop_used = True
+        if skill_result is None:
+            skill_result = await skill_fn(ctx, tenant_ctx)
     except (AllProvidersDownError, QuotaExhaustedError) as e:
         logger.warning("模型全链路故障，降级话术库直答", trace_id=trace_id, error=str(e))
         fallback_text = await script_bank_reply(store_id, tenant_id, intent_result.intent)
@@ -414,8 +449,9 @@ async def handle(msg: dict[str, Any], retriever: Retriever | None = None) -> dic
         "intent": intent_result.intent,
         "skill": skill_name,
         "guardrail_rules": guard_out.hit_rules,
-        "notify_owner": guard_out.notify_owner,
+        "notify_owner": bool(guard_out.notify_owner or skill_result.meta.get("notify_owner")),
         "fallback": fallback_mode,
+        "tool_loop": tool_loop_used,
     }
 
 
