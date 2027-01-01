@@ -10,6 +10,10 @@
 > - [07-前后端分离与前端工程化设计.md](spec/07-前后端分离与前端工程化设计.md)：管理后台 React+Vite+TS 独立工程、同域/跨域双部署模式、CORS/Cookie/CSRF 契约、契约驱动 codegen、分阶段计划
 >
 > 源需求：《餐饮小门店智能体_生产级开发方案_V2.0.docx》（工作区根目录）。凡本文件与领域 spec 冲突，以本文件为准。
+>
+> 前端形态（2027-01-01，P14）：管理后台为独立 React+Vite+TS SPA（`admin-web/`，构建产物经 Docker 多阶段 / nginx 托管，
+> 默认同域 `/admin/`，旧单页在 `/admin-legacy/` 保留一个发布周期）；门店端 H5 `/miniapp/` 与顾客端 H5 `/customer/` 仍为零构建单页。
+> 详见 spec 07、`docs/web-separation-deploy.md`、`docs/web-h5-evaluation.md`。
 
 ---
 
