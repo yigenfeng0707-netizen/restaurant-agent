@@ -28,6 +28,50 @@ jobs:
       - name: mypy（非阻断，逐步收紧至 strict）
         run: mypy backend/app || true
 
+  openapi-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装依赖
+        working-directory: backend
+        run: pip install -e ".[dev]"
+      - name: 契约同步（导出 OpenAPI 与已提交 docs/openapi.json 一致，spec 07 §9）
+        working-directory: backend
+        run: |
+          python -m scripts.export_openapi /tmp/openapi.json
+          diff -u ../docs/openapi.json /tmp/openapi.json
+
+  web-admin:
+    # 管理后台 SPA（React+Vite+TS，spec 07 P14-W2）质量门禁
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: admin-web/package-lock.json
+      - name: 安装依赖
+        run: npm ci
+      - name: 类型检查
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: 单测（vitest：Login 状态机 / client 401 / 表格分页）
+        run: npm run test
+      - name: 构建 + 首屏体积预算（JS gzip ≤ 300KB）
+        run: |
+          npm run build
+          SIZE=$(cat dist/assets/*.js | gzip -c | wc -c)
+          echo "首屏 JS gzip: ${SIZE} bytes（预算 307200）"
+          test "$SIZE" -le 307200
+
   unit-test:
     runs-on: ubuntu-latest
     services:
@@ -76,7 +120,7 @@ jobs:
         run: pytest tests/guardrail -m guardrail -q --no-cov  # 独立门禁：按用例数计，不套全局覆盖率
 
   build:
-    needs: [lint, unit-test]
+    needs: [lint, unit-test, openapi-contract, web-admin]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:

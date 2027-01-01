@@ -1,3 +1,12 @@
+# ---- 管理后台 SPA 构建（React + Vite + TS，spec 07）----
+FROM node:22-alpine AS admin-builder
+WORKDIR /admin-web
+COPY admin-web/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY admin-web/ ./
+RUN npm run build
+
+
 # ---- 基础镜像 ----
 FROM python:3.12-slim AS builder
 
@@ -28,6 +37,8 @@ RUN pip install --no-index --find-links=/wheels restaurant-agent-backend \
     && rm -rf /wheels
 
 COPY backend/ ./
+# 管理后台 SPA dist（/admin/）；旧单页保留在 /admin-legacy/ 一个发布周期
+COPY --from=admin-builder /admin-web/dist ./static/admin
 
 # 健康检查：api 暴露 /health；worker 无 HTTP 端口，用进程探活
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

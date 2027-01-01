@@ -15,6 +15,9 @@ build/
 .env
 .env.*
 !.env.example
+# 前端构建期环境模板（无密钥，仅 API 基址 / 路由前缀）
+!admin-web/.env.development
+!admin-web/.env.production
 *.pem
 *.key
 
