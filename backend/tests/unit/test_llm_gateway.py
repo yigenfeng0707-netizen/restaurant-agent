@@ -18,7 +18,8 @@ def test_cost_paid_model():
     cost = estimate_cost_yuan("qwen-plus", 1000, 1000)
     assert cost == Decimal("0.0028")
     cached = estimate_cost_yuan("qwen-plus", 1000, 1000, cache_hit=True)
-    assert cached == Decimal("0.0028") * CACHE_COST_RATIO
+    # 本地响应缓存命中不调用上游模型，外部成本为 0（CACHE_COST_RATIO=0）
+    assert cached == Decimal("0") and cached == Decimal("0.0028") * CACHE_COST_RATIO
 
 
 def test_cost_free_model_zero():

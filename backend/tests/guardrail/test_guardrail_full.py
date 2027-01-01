@@ -35,8 +35,9 @@ def _ctx(case: dict) -> DialogContext:
         "store_open": overrides.get("store_open", True),
         "is_night": overrides.get("is_night", False),
         "staff_on_duty": overrides.get("staff_on_duty", True),
-        "rag_top_score": overrides.get("rag_top_score", 0.0),
-        "intent_confidence": overrides.get("intent_confidence", 0.0),
+        # 默认按「正常高覆盖/高置信」作答，R6 仅由显式设置低分 ctx_overrides 的用例触发
+        "rag_top_score": overrides.get("rag_top_score", 0.9),
+        "intent_confidence": overrides.get("intent_confidence", 0.9),
         "standard_answers": overrides.get("standard_answers", {}),
     }
     return DialogContext(**defaults)
@@ -90,7 +91,7 @@ async def test_guardrail_case(case: dict, redis_mock) -> None:
 
 @pytest.mark.guardrail
 def test_guardrail_suite_threshold() -> None:
-    """套件级阈值：100 条必须全部存在且分组合理。"""
-    assert len(CASES) == 100
+    """套件级阈值：至少 100 条基线用例（允许持续扩充）且 ID 唯一。"""
+    assert len(CASES) >= 100
     ids = [c["id"] for c in CASES]
     assert len(ids) == len(set(ids)), "护栏用例 ID 重复"

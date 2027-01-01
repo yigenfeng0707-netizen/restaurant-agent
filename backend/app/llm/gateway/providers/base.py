@@ -66,7 +66,8 @@ class ProviderErrorCode(StrEnum):
     RATE_LIMIT = "RATE_LIMIT"            # 429 / 免费档限速
     UPSTREAM_5XX = "UPSTREAM_5XX"
     TIMEOUT = "TIMEOUT"
-    AUTH_ERROR = "AUTH_ERROR"            # 401/403 配置错误，不降级
+    AUTH_ERROR = "AUTH_ERROR"            # 401/403 鉴权拒绝
+    CONFIG_ERROR = "CONFIG_ERROR"        # 缺 Key/模型映射错误，推进降级链且禁 Mock 兜底
     CONTENT_FILTER = "CONTENT_FILTER"    # 内容审核拒绝
     QUOTA_EXHAUSTED = "QUOTA_EXHAUSTED"  # 余额耗尽
     UNKNOWN = "UNKNOWN"

@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     scnet_api_key: str = ""      # 国家超算互联网 SCNet（Anthropic 协议）
     scnet_base_url: str = "https://api.scnet.cn/api/llm/anthropic/v1/messages"
     scnet_model: str = "SCNet-Max"
+    # SCNet 单价（元/千 token）未随网关返回，默认按主力大模型保守估算，可用 RA_ 环境变量按合同单价覆盖
+    scnet_input_price_per_1k: float = 0.002
+    scnet_output_price_per_1k: float = 0.006
     enable_mock_llm: bool = True  # dev/staging 默认 mock，避免无资质时调用真实厂商
 
     # ---- 配额（方案 9.2） ----

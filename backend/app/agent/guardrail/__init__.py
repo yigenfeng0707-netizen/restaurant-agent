@@ -261,14 +261,22 @@ class GuardrailEngine:
             return False
         if "staff_on_duty" in conditions and bool(conditions["staff_on_duty"]) != bool(staff_on_duty):
             return False
-        if "rag_top_score_lt" in conditions:
+        has_rag_cond = "rag_top_score_lt" in conditions
+        has_conf_cond = "intent_confidence_lt" in conditions
+        rag_low = conf_low = False
+        if has_rag_cond:
             score = float(getattr(ctx, "rag_top_score", 0.0) or 0.0)
-            if score >= float(conditions["rag_top_score_lt"]):
-                return False
-        if "intent_confidence_lt" in conditions:
+            rag_low = score < float(conditions["rag_top_score_lt"])
+        if has_conf_cond:
             conf = float(getattr(ctx, "intent_confidence", 1.0) or 0.0)
-            if conf >= float(conditions["intent_confidence_lt"]):
-                return False
+            conf_low = conf < float(conditions["intent_confidence_lt"])
+        # spec 03：R6 为「知识库未覆盖 或 低置信」（OR）；其余条件（如 R5 营业/值班）保持 AND
+        if has_rag_cond and has_conf_cond:
+            return rag_low or conf_low
+        if has_rag_cond:
+            return rag_low
+        if has_conf_cond:
+            return conf_low
         return True
 
     # ---- 规则执行 ----

@@ -38,14 +38,13 @@ async def run(ctx: DialogContext, tenant_ctx: TenantContext | None = None) -> Sk
         )
         raw = resp.content.strip()
         data = parse_json_output(raw)
-        if data is None:
-            # JSON 解析失败：原文兜底（原文已是自然语言回复）
-            return SkillResult(
-                text=raw[:500],
-                usage_tokens=resp.usage.total_tokens,
-                meta={"model": resp.model, "json_parse": False},
-            )
-        reply = str(data.get("reply", "")).strip()
+        reply = str(data.get("reply", "")).strip() if data is not None else ""
+        if not reply:
+            # JSON 解析失败或 reply 为空：严禁把模型原文/JSON 残片直接发顾客，转固定话术+人工
+            res = fallback_result("投诉输出JSON解析失败或空回复")
+            res.usage_tokens = resp.usage.total_tokens
+            res.meta = {"model": resp.model, "json_parse": False}
+            return res
         need_escalate = bool(data.get("need_escalate", False))
         escalate_reason = str(data.get("escalate_reason", "")).strip()
         # 顾客消息含激烈/食安信号：强制转人工（规则 4 兜底）

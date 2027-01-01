@@ -121,6 +121,8 @@ async def _handle_text(parsed: dict) -> str:
         await enqueue_session_message(get_redis(), {
             "msg_id": idem,
             "message_id": row.id,  # 评审 E2E：编排层 AgentReply 落库需要 DB 主键
+            "session_id": sess.id,  # 多轮会话键（同一会话跨消息稳定，不再回退 msg_id）
+            "session_key": f"sess-{sess.id}",
             "trace_id": f"wx-{platform_msg_id}",
             "tenant_id": tenant_id,
             "store_id": store_id,

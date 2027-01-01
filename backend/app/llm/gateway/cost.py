@@ -19,11 +19,20 @@ PRICE_TABLE: dict[str, tuple[Decimal, Decimal]] = {
     "mock-1": (Decimal("0.0"), Decimal("0.0")),
 }
 
-CACHE_COST_RATIO = Decimal("0.15")  # 缓存命中按原价 15% 记成本
+CACHE_COST_RATIO = Decimal("0.0")  # 本地响应缓存命中不调用上游模型，外部 token 成本为 0
+
+
+def _model_price(model: str) -> tuple[Decimal, Decimal]:
+    from app.config import get_settings
+
+    if model == "scnet-max":
+        s = get_settings()
+        return (Decimal(str(s.scnet_input_price_per_1k)), Decimal(str(s.scnet_output_price_per_1k)))
+    return PRICE_TABLE.get(model, (Decimal("0.0"), Decimal("0.0")))
 
 
 def estimate_cost_yuan(model: str, prompt_tokens: int, completion_tokens: int, cache_hit: bool = False) -> Decimal:
-    price = PRICE_TABLE.get(model, (Decimal("0.0"), Decimal("0.0")))
+    price = _model_price(model)
     cost = (Decimal(prompt_tokens) * price[0] + Decimal(completion_tokens) * price[1]) / 1000
     if cache_hit:
         cost = cost * CACHE_COST_RATIO

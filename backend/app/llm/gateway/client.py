@@ -169,8 +169,9 @@ class LLMGateway:
         last_err: Exception | None = None
         for model in chain:
             provider_name = MODEL_PROVIDER.get(model, "mock")
-            provider = get_provider(provider_name)
             try:
+                # 缺 Key / 未开 mock 时的配置错误放在 try 内抛出，确保能推进降级链
+                provider = get_provider(provider_name)
                 # 并发池：低优先级让位核心链路
                 if route.priority == "high":
                     await self.pool.acquire_core()

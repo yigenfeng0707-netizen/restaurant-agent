@@ -18,7 +18,8 @@ logger = get_logger("app.agent.state")
 
 STATE_KEY_PREFIX = "ra:sess"
 STATE_TTL_SEC = 24 * 3600
-STATE_MAX_TURNS = 3
+STATE_MAX_TURNS = 6  # 保留最近 6 轮对话（一问一答各算 1 条消息）
+STATE_MAX_MESSAGES = STATE_MAX_TURNS * 2
 
 
 def session_state_key(tenant_id: int, session_key: str) -> str:
@@ -27,15 +28,15 @@ def session_state_key(tenant_id: int, session_key: str) -> str:
 
 
 async def load_state(session_key: str) -> list[dict[str, Any]]:
-    """读取最近 3 轮对话历史（list 尾部为最新）。Redis 不可用时返回空列表。"""
+    """读取最近 6 轮（12 条）对话历史（list 尾部为最新）。Redis 不可用时返回空列表。"""
     try:
         redis = get_redis()
-        raw = await redis.lrange(session_key, 0, STATE_MAX_TURNS - 1)
+        raw = await redis.lrange(session_key, -STATE_MAX_MESSAGES, -1)
     except Exception as e:
         logger.warning("读取会话状态失败，降级为空历史", key=session_key, error=str(e))
         return []
-    if len(raw) > STATE_MAX_TURNS:
-        raw = raw[-STATE_MAX_TURNS:]
+    if len(raw) > STATE_MAX_MESSAGES:
+        raw = raw[-STATE_MAX_MESSAGES:]
     # 评审 A10：rpush 存 JSON 字符串（redis-py 不支持 dict），读取侧反序列化
     turns: list[dict[str, Any]] = []
     for item in raw:
@@ -52,13 +53,13 @@ async def load_state(session_key: str) -> list[dict[str, Any]]:
 
 
 async def append_turn(session_key: str, role: str, content: str) -> None:
-    """追加一轮对话并裁剪到最近 3 轮、续期 TTL。"""
+    """追加一条对话消息并裁剪到最近 6 轮（12 条）、续期 TTL。"""
     try:
         redis = get_redis()
         pipe = redis.pipeline()
         # 评审 A10：JSON 序列化后入列（dict 直接 rpush 会抛 DataError 被吞）
         pipe.rpush(session_key, json.dumps({"role": role, "content": content[:800]}, ensure_ascii=False))
-        pipe.ltrim(session_key, -STATE_MAX_TURNS, -1)
+        pipe.ltrim(session_key, -STATE_MAX_MESSAGES, -1)
         pipe.expire(session_key, STATE_TTL_SEC)
         await pipe.execute()
     except Exception as e:
@@ -131,6 +132,7 @@ class DialogContext:
 
 
 __all__ = [
+    "STATE_MAX_MESSAGES",
     "STATE_MAX_TURNS",
     "STATE_TTL_SEC",
     "DialogContext",

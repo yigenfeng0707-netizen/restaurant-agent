@@ -38,21 +38,31 @@ async def run(ctx: DialogContext, tenant_ctx: TenantContext | None = None) -> Sk
         )
         raw = resp.content.strip()
         data: dict[str, Any] | None = parse_json_output(raw)
-        if data is None:
-            return SkillResult(
-                text=raw[:500],
-                usage_tokens=resp.usage.total_tokens,
-                meta={"model": resp.model, "json_parse": False},
-            )
-        reply = str(data.get("reply", "")).strip()
+        reply = str(data.get("reply", "")).strip() if data is not None else ""
+        if not reply:
+            # JSON 解析失败或 reply 为空：严禁把模型原文/JSON 残片直接发顾客
+            res = fallback_result("预订输出JSON解析失败或空回复")
+            res.usage_tokens = resp.usage.total_tokens
+            res.meta = {"model": resp.model, "json_parse": False}
+            return res
         action = str(data.get("action", "ask"))
+        if action not in ("ask", "confirm", "book"):
+            res = fallback_result(f"预订动作枚举非法:{action[:20]}")
+            res.usage_tokens = resp.usage.total_tokens
+            res.meta = {"model": resp.model, "json_parse": False}
+            return res
         reservation = data.get("reservation") or {}
         meta: dict[str, Any] = {"model": resp.model, "json_parse": True, "action": action}
         if isinstance(reservation, dict):
             meta["reservation"] = reservation
-        # 槽位齐备且 action=book：交由编排侧执行建单（本技能不直接写库）
+        # 当前尚无预订表与建单工具：book 仅代表信息收集齐备，必须转店长人工确认席位，防虚假承诺
+        is_book = action == "book"
+        if is_book:
+            meta["pending_confirm"] = True
         return SkillResult(
             text=reply,
+            need_handoff=is_book,
+            handoff_reason="预订信息已收集,待店长确认" if is_book else "",
             usage_tokens=resp.usage.total_tokens,
             meta=meta,
         )

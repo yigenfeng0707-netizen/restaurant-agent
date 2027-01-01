@@ -174,14 +174,20 @@ async def _session_message_handler(msg: dict) -> None:
     from app.agent.orchestrator import handle
 
     out = await handle(msg)
-    if out.get("reply"):
+    from app.agent.orchestrator import HANDOFF_HOLD_REPLY
+
+    # handoff 且非护栏/话术库预设文本（auto_send=False）时，不向顾客外发模型自由文本，仅发固定受理语
+    if out.get("reply") and bool(out.get("auto_send", True)):
         await _send_reply_to_customer(msg, str(out["reply"]))
-    if out.get("notify_owner"):
+    elif out.get("handoff"):
+        await _send_reply_to_customer(msg, HANDOFF_HOLD_REPLY)
+    if out.get("notify_owner") or out.get("handoff"):
         from app.monitoring.alerts import alerter
 
+        title = "会话转人工待处理" if out.get("handoff") else "收到需关注消息"
         await alerter.send(
             "warn",
-            "收到需关注消息",
+            title,
             f"msg_id={msg.get('msg_id')} 意图={out.get('intent')} 护栏={out.get('guardrail_rules')}",
         )
 

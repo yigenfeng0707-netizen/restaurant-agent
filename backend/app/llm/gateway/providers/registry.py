@@ -134,12 +134,22 @@ class MockProvider:
 
 
 def get_provider(name: str) -> LLMProvider:
-    """按名称取 provider；dev/staging 或未配置密钥时回退 mock。"""
-    if _settings.enable_mock_llm or name == "mock":
+    """按名称取 provider；仅显式 enable_mock_llm=true 时允许 mock。
+
+    生产未开 mock 开关时，缺 API Key、provider 未注册或模型映射到 mock 一律抛
+    CONFIG_ERROR，交由网关推进降级链，严禁静默把带「（mock）」的测试文本发给顾客。
+    """
+    if name == "mock":
+        if _settings.enable_mock_llm:
+            return MockProvider()
+        raise ProviderError(name, ProviderErrorCode.CONFIG_ERROR, "非 mock 模式禁止使用 MockProvider")
+    if _settings.enable_mock_llm:
         return MockProvider()
     profile = PROVIDER_PROFILES.get(name)
     if profile is None or not profile.api_key:
-        return MockProvider()
+        raise ProviderError(
+            name, ProviderErrorCode.CONFIG_ERROR, f"供应商 {name} 未配置 API Key 或未注册，禁止回退 Mock"
+        )
     if profile.protocol == "anthropic":
         return AnthropicCompatProvider(profile)
     return OpenAICompatProvider(profile)

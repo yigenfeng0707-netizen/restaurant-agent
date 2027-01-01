@@ -7,11 +7,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # 护栏/提示词变更触发护栏回归（spec 06 §3.3）
-    paths:
-      - "backend/app/agent/guardrail/**"
-      - "backend/app/agent/prompts.py"
-      - "backend/tests/guardrail/**"
+  # 注：不设 pull_request.paths 过滤——修改编排/技能/RAG 的 PR 同样必须通过全部 lint/单测/护栏门禁
 
 jobs:
   lint:
