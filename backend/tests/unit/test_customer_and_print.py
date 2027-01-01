@@ -482,7 +482,8 @@ async def test_wechat_code2session_login(client, db_session, tenants, monkeypatc
 
 
 def test_alipay_page_pay_builds_cashier_url(monkeypatch):  # type: ignore[no-untyped-def]
-    """电脑网站支付：应生成签名后的收银台跳转地址（qr_pay_mode=4 自带订单码）。"""
+    """电脑网站支付：默认标准收银台（扫码+登录付款），配置 qr_pay_mode=4 才纯二维码。"""
+    import json
     import urllib.parse
     from types import SimpleNamespace
 
@@ -502,10 +503,20 @@ def test_alipay_page_pay_builds_cashier_url(monkeypatch):  # type: ignore[no-unt
 
     payment = SimpleNamespace(out_trade_no="P-PAGE-1", amount=68)
     order = SimpleNamespace(order_no="SC-PAGE-1", platform_order_id="SC-PAGE-1")
-    out = pay_svc._alipay_page_pay(payment, order)
 
+    monkeypatch.setattr(pay_svc.settings, "alipay_qr_pay_mode", "")
+    out = pay_svc._alipay_page_pay(payment, order)
     url = out["pay_url"]
     assert "method=alipay.trade.page.pay" in url
-    biz = urllib.parse.unquote(url)
-    assert "FAST_INSTANT_TRADE_PAY" in biz and '"qr_pay_mode":"4"' in biz
-    assert out["out_trade_no"] == "P-PAGE-1" and "sign=" in url
+    params = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+    biz = json.loads(params["biz_content"])
+    assert biz["product_code"] == "FAST_INSTANT_TRADE_PAY"
+    assert "qr_pay_mode" not in biz and "qrcode_width" not in biz
+    assert out["out_trade_no"] == "P-PAGE-1" and "sign" in params
+
+    monkeypatch.setattr(pay_svc.settings, "alipay_qr_pay_mode", "4")
+    out_qr = pay_svc._alipay_page_pay(payment, order)
+    params_qr = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(out_qr["pay_url"]).query))
+    biz_qr = json.loads(params_qr["biz_content"])
+    assert biz_qr["qr_pay_mode"] == "4" and biz_qr["qrcode_width"] == "240"
+    assert "sign" in params_qr

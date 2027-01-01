@@ -128,6 +128,8 @@ class Settings(BaseSettings):
     # precreate=当面付（接口出码）；page=电脑网站支付（跳收银台）；mini=支付宝小程序支付（需 buyer_id）
     alipay_pay_mode: str = "precreate"
     alipay_return_url: str = ""               # 电脑网站支付支付完成回跳地址
+    # 电脑网站支付收银台模式：留空=标准收银台（支持扫码 + 电脑登录账户付款）；4=仅二维码扫码
+    alipay_qr_pay_mode: str = ""
 
     # ---- 美团 / 抖音（服务商模式） ----
     meituan_app_id: str = ""

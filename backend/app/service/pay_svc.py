@@ -354,6 +354,41 @@ async def alipay_query(out_trade_no: str) -> dict:
     return node
 
 
+async def alipay_refund(
+    out_trade_no: str,
+    refund_amount: float | str,
+    *,
+    refund_reason: str = "",
+    out_request_no: str = "",
+) -> dict:
+    """支付宝退款（alipay.trade.refund）：全额/部分退款，返回资金变动与退款时间。
+
+    out_request_no 为退款请求号，重复调用需保证同一笔退款使用相同 out_request_no 以幂等。
+    """
+    biz_data: dict = {
+        "out_trade_no": out_trade_no,
+        "refund_amount": f"{float(refund_amount):.2f}",
+        "out_request_no": out_request_no or ("RF" + secrets.token_hex(10).upper()),
+    }
+    if refund_reason:
+        biz_data["refund_reason"] = refund_reason
+    biz = json.dumps(biz_data, ensure_ascii=False, separators=(",", ":"))
+    node, _ = await _alipay_post(
+        "alipay.trade.refund",
+        {"biz_content": biz},
+        "alipay_trade_refund_response",
+    )
+    if node.get("code") != "10000":
+        raise RuntimeError(f"支付宝退款失败：{node.get('sub_msg') or node.get('msg') or '未知错误'}")
+    return {
+        "trade_no": node.get("trade_no"),
+        "out_trade_no": node.get("out_trade_no") or out_trade_no,
+        "fund_change": node.get("fund_change"),
+        "gmt_refund_pay": node.get("gmt_refund_pay"),
+        "out_request_no": biz_data["out_request_no"],
+    }
+
+
 async def alipay_oauth_token(code: str) -> dict:
     """支付宝小程序 authCode → user_id（alipay.system.oauth.token）。"""
     node, payload = await _alipay_post(
@@ -409,23 +444,23 @@ async def _alipay_precreate(payment, order) -> dict:
 
 
 def _alipay_page_pay(payment, order) -> dict:
-    """电脑网站支付：返回签名后的收银台跳转地址（收银台自带扫码）。
+    """电脑网站支付：返回签名后的收银台跳转地址。
 
-    适用于未签约「当面付」但有「电脑网站支付」的商户；qr_pay_mode=4 让收银台
-    直接展示订单码，用户用支付宝扫码即可完成支付。
+    默认标准收银台同时支持「支付宝扫码」和电脑端「登录账户付款」；
+    显式配置 RA_ALIPAY_QR_PAY_MODE=4 时才强制纯二维码模式。
     """
-    biz = json.dumps(
-        {
-            "out_trade_no": payment.out_trade_no,
-            "total_amount": f"{float(payment.amount):.2f}",
-            "subject": f"{order.order_no or order.platform_order_id} 餐费",
-            "product_code": "FAST_INSTANT_TRADE_PAY",
-            "qr_pay_mode": "4",
-            "qrcode_width": "240",
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+    biz_data: dict = {
+        "out_trade_no": payment.out_trade_no,
+        "total_amount": f"{float(payment.amount):.2f}",
+        "subject": f"{order.order_no or order.platform_order_id} 餐费",
+        "product_code": "FAST_INSTANT_TRADE_PAY",
+    }
+    qr_mode = (settings.alipay_qr_pay_mode or "").strip()
+    if qr_mode:
+        biz_data["qr_pay_mode"] = qr_mode
+        if qr_mode == "4":
+            biz_data["qrcode_width"] = "240"
+    biz = json.dumps(biz_data, ensure_ascii=False, separators=(",", ":"))
     params = {
         "app_id": settings.alipay_app_id,
         "method": "alipay.trade.page.pay",

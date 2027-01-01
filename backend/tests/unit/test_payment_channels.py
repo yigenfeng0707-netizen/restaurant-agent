@@ -465,3 +465,49 @@ async def test_alipay_form_post_utf8_charset(monkeypatch):  # type: ignore[no-un
     assert pre["qr_code"] == "https://qr/demo"
     biz2 = json.loads(urllib.parse.parse_qs(captured["content"].decode("utf-8"))["biz_content"][0])
     assert biz2["subject"] == "SC1 餐费"
+
+
+async def test_alipay_refund_success_and_error(monkeypatch):  # type: ignore[no-untyped-def]
+    import json
+
+    import app.service.pay_svc as pay_svc
+
+    captured: dict = {}
+
+    async def _fake_post(method: str, params: dict, response_key: str):  # type: ignore[no-untyped-def]
+        captured.update({"method": method, "params": params, "response_key": response_key})
+        return (
+            {
+                "code": "10000",
+                "trade_no": "2027010122001415400509245493",
+                "out_trade_no": "P-REFUND-1",
+                "fund_change": "Y",
+                "gmt_refund_pay": "2027-01-01 20:00:00",
+            },
+            {},
+        )
+
+    monkeypatch.setattr(pay_svc, "_alipay_post", _fake_post)
+    out = await pay_svc.alipay_refund(
+        "P-REFUND-1", 0.01, refund_reason="测试退款", out_request_no="RF_FIXED_1"
+    )
+    assert out["fund_change"] == "Y" and out["trade_no"] == "2027010122001415400509245493"
+    assert out["out_request_no"] == "RF_FIXED_1"
+    assert captured["method"] == "alipay.trade.refund"
+    assert captured["response_key"] == "alipay_trade_refund_response"
+    biz = json.loads(captured["params"]["biz_content"])
+    assert biz == {
+        "out_trade_no": "P-REFUND-1",
+        "refund_amount": "0.01",
+        "out_request_no": "RF_FIXED_1",
+        "refund_reason": "测试退款",
+    }
+
+    async def _fail_post(method: str, params: dict, response_key: str):  # type: ignore[no-untyped-def]
+        return {"code": "40004", "sub_code": "ACQ.TRADE_HAS_CLOSE", "sub_msg": "交易已经关闭"}, {}
+
+    monkeypatch.setattr(pay_svc, "_alipay_post", _fail_post)
+    import pytest
+
+    with pytest.raises(RuntimeError, match="交易已经关闭"):
+        await pay_svc.alipay_refund("P-REFUND-1", "0.01")
