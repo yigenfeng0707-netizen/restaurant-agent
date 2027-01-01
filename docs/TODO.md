@@ -410,3 +410,76 @@
   `RA_ALIPAY_PUBLIC_KEY/RA_ALIPAY_PAY_MODE=mini/RA_ALIPAY_NOTIFY_URL`，添加服务器域名白名单；
   微信商户号开通 Native 后设 `RA_WECHAT_PAY_MODE=native`
 
+
+## P14 前后端分离与前端工程化（Web Separation）⬜
+
+> SPEC：`docs/spec/07-前后端分离与前端工程化设计.md`。现状：逻辑 API 化已完成（/api/v1 + OpenAPI），
+> 但 `admin-web/` 为空目录，三个网页端是零构建单文件 HTML 由 FastAPI 同进程托管（同仓同域同镜像）。
+> 目标：管理后台独立 React+Vite+TS 工程 + 独立部署 + 契约驱动 codegen + 跨域鉴权闭环；旧静态页保留一周期可回滚。
+
+### W1 清理与配置化 ⬜
+
+- ⬜ `admin-web/` 空目录处置：建立正式工程占位（含 README/目录约定），或在 README 标注「待 P14-W2 落地」
+- ⬜ 小程序后端地址配置化：`miniapp/utils/api.js` 的 `BASE`、`alipay-miniapp/app.js` 的 `baseUrl` 抽为
+  环境配置文件（如 `env.js`：dev/staging/prod 三套，默认指向演示空间），改环境不改业务代码
+- ⬜ 后端 CORS 配置项：`app/main.py` 的 `allow_origins` 改为读 `RA_CORS_ORIGINS`（逗号分隔白名单；
+  空=不允许跨域）；`RA_COOKIE_CROSS_SITE`（默认 false → SameSite=Lax；true → None+Secure）；
+  `_prod_guards` 增加：生产 `RA_CORS_ORIGINS` 含 `*` 拒绝启动
+- ⬜ 新增单测：CORS 白名单解析、`*` 拒绝、Cookie 属性随开关变化
+- ⬜ README/docs 补「当前为同源零构建单页，前后端分离计划见 spec 07」
+
+### W2 管理后台 SPA（模式 A：同域）⬜
+
+- ⬜ 初始化 `admin-web/`：React 18 + Vite + TypeScript（vite base `/admin/`；dev proxy `/api/v1` →
+  `http://localhost:8000`）；eslint + prettier + tsc --noEmit
+- ⬜ 契约驱动：`openapi-typescript docs/openapi.json -o admin-web/src/api/schema.d.ts`；
+  `openapi-fetch` 封装 `client.ts`（`credentials: 'include'`、`X-CSRF-Token`、401 → 登录页、错误 toast）
+- ⬜ 登录状态机：账号口令 → 首登改密（challenge）→ 2FA 绑定（二维码/密钥，10 个恢复码展示）→
+  2FA 登录（TOTP/恢复码）→ 登出；`GET /auth/me`
+- ⬜ 页面迁移（与旧 `backend/static/admin/index.html` 1:1）：
+  - ⬜ 租户与门店（列表/创建）
+  - ⬜ 知识库（导入/文档列表/回滚）
+  - ⬜ 话术库
+  - ⬜ 配额面板
+  - ⬜ 成本报表（日粒度）
+  - ⬜ 审计日志
+  - ⬜ 灰度种子门店
+  - ⬜ 登录行为分析
+  - ⬜ 顾客画像分析
+- ⬜ 公共组件：Layout / Table / Pagination / Modal / Message / 加载态 / 空状态
+- ⬜ 前端测试（vitest + testing-library）：Login 状态机（pwd/2fa/pwd_change）、client 401 跳转、
+  表格渲染与分页；至少覆盖核心路径
+- ⬜ CI 门禁：admin-web lint + typecheck + test + build；openapi 导出与提交契约一致
+  （`export_openapi && git diff --exit-code docs/openapi.json`）；首屏 JS gzip ≤ 300KB
+- ⬜ 部署（模式 A）：FastAPI 挂载 `admin-web/dist` 到 `/admin/`（`RA_ADMIN_STATIC_DIR`）；
+  旧静态页移到 `/admin-legacy/` 保留一个发布周期
+- ⬜ 并行验证：新旧页面功能对照清单逐项打勾；线上冒烟（登录→2FA→租户列表→登出）
+
+### W3 生产分离部署（模式 B：跨域）⬜
+
+- ⬜ 前端静态托管：独立 Nginx（或对象存储/CDN）`admin.<domain>`，SPA history fallback；
+  `dist/assets` 长缓存（immutable），`index.html` no-cache
+- ⬜ API 域名 `api.<domain>` 反代到 app-web:8000；配置 `RA_CORS_ORIGINS=https://admin.<domain>`、
+  `RA_COOKIE_CROSS_SITE=true`、前端 `VITE_API_BASE=https://api.<domain>/api/v1`
+- ⬜ CSRF 双提交：登录下发 `ra_csrf`（非 httpOnly）；非 GET 且凭 Cookie 鉴权的请求校验
+  `X-CSRF-Token`（常量时间比较，失败 403 `CSRF_FAILED`）；`/pay/*`、`/webhook/*` 豁免；
+  新增单测（缺 token / 错 token / 正确 token）
+- ⬜ 安全头：HSTS、X-Content-Type-Options、Referrer-Policy、X-Frame-Options（或 CSP frame-ancestors）、
+  CSP（新 SPA 无内联脚本可开严格：`script-src 'self'`；connect-src 含 api 域名）
+- ⬜ 跨域 E2E：登录→2FA→租户列表→登出；未授权 401；CSRF 缺失 403；CORS 拒绝非白名单 origin
+- ⬜ 回滚演练：Nginx 切回 `/admin-legacy/`；记录操作步骤
+- ⬜ 旧静态页下线（一个发布周期后）并清理 `backend/static/admin/index.html` 兼容挂载
+
+### W4 其余网页端评估（可选）⬜
+
+- ⬜ 门店端 H5（`backend/static/miniapp/index.html`）/ 顾客端 H5（`backend/static/customer/index.html`）
+  是否工程化的收益/成本评估结论入档（可先只抽取公共 api client 与样式变量）
+- ⬜ 若工程化：沿用同一范式（Vite + TS + 同域挂载）分批迁移
+
+### 验收标准（P14 整体）⬜
+
+- ⬜ 管理后台功能与旧页 1:1（对照 §5 页面↔接口清单逐项通过）
+- ⬜ 前端 lint/typecheck/test/build 全绿，首屏 gzip ≤ 300KB
+- ⬜ 模式 A（同域）与模式 B（跨域）均可登录并完成 2FA 流程；CSRF/CORS 负向用例通过
+- ⬜ 旧前端可一键回滚；回滚演练记录归档
+- ⬜ 后端 API 无破坏性变更（`/api/v1` 路径与响应不变；openapi diff 仅新增字段/可忽略）
