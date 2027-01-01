@@ -90,6 +90,7 @@ th{color:var(--muted);font-weight:400}
 <div id="top">门店助手<span id="top-user"></span></div>
 <div id="tabs" style="display:flex">
   <div data-p="orders" class="on">订单</div>
+  <div data-p="proposals">提案</div>
   <div data-p="menu">菜品</div>
   <div data-p="insights">经营</div>
   <div data-p="reviews">评价</div>
@@ -186,7 +187,7 @@ function enter() {
 document.querySelectorAll("#tabs div").forEach(t => t.onclick = () => nav(t.dataset.p));
 function nav(p) {
   document.querySelectorAll("#tabs div").forEach(t => t.classList.toggle("on", t.dataset.p === p));
-  ({orders: pgOrders, menu: pgMenu, insights: pgInsights, reviews: pgReviews, staff: pgStaff, print: pgPrint, dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
+  ({orders: pgOrders, proposals: pgProposals, menu: pgMenu, insights: pgInsights, reviews: pgReviews, staff: pgStaff, print: pgPrint, dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
 }
 
 /* ---------- 订单工作台 ---------- */
@@ -643,6 +644,84 @@ async function pgForecast() {
       msg("#f-msg", "反馈已记录" + (d.hit_rate != null ? "，命中率 " + d.hit_rate : ""), true);
     } catch (e) { msg("#f-msg", e.message); }
   };
+}
+
+/* ---------- 待确认提案（AI 仅提案，店长确认后执行） ---------- */
+const PROPOSAL_TYPE = {reservation: "预订申请", refund: "退款申请"};
+const PROPOSAL_STATUS = {pending: "待确认", approved: "已确认", rejected: "已拒绝", expired: "已过期", failed: "执行失败"};
+
+function proposalLines(p) {
+  const d = p.payload || {};
+  if (p.action_type === "reservation") {
+    const lines = [`时间：${esc(d.time || "-")} · ${esc(d.party_size || "-")} 位`];
+    if (d.mobile_tail) lines.push(`手机尾号：${esc(d.mobile_tail)}`);
+    if (d.note) lines.push(`备注：${esc(d.note)}`);
+    return lines;
+  }
+  if (p.action_type === "refund") {
+    const lines = [`退款金额：￥${Number(d.refund_amount || 0).toFixed(2)}（订单实付 ￥${Number(d.pay_amount || 0).toFixed(2)}）`];
+    if (d.order_no) lines.push(`订单号：${esc(d.order_no)}`);
+    if (d.reason) lines.push(`原因：${esc(d.reason)}`);
+    lines.push(`通道：${d.channel === "mock" ? "演示通道（不发起真实退款）" : esc(d.channel || "-")}`);
+    return lines;
+  }
+  return [esc(JSON.stringify(d))];
+}
+
+async function pgProposals() {
+  $("#body").innerHTML = `
+    <div class="card">
+      <div class="bar">
+        <h3 style="margin:0">待确认提案</h3>
+        <span class="muted">AI 仅提交申请，确认后才执行</span>
+      </div>
+      <div id="p-msg" class="msg"></div>
+      <div id="p-out" class="empty">加载中…</div>
+    </div>
+    <div class="card"><div class="muted">筛选</div><div id="p-filter" style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"></div></div>`;
+  let cur = "pending";
+  const FILTERS = [["pending", "待确认"], ["all", "全部"]];
+  const load = async () => {
+    try {
+      const d = await api(`/proposals?store_id=${STORE}&status=${cur}`);
+      const items = d.items || [];
+      $("#p-out").innerHTML = items.length ? items.map(p => {
+        const pending = p.status === "pending";
+        const result = p.result || {};
+        const resultText = p.status === "approved"
+          ? (p.action_type === "refund" ? "已执行退款" + (result.trade_no ? "（交易号 " + esc(result.trade_no) + "）" : "") : esc(result.summary || "已确认"))
+          : p.status === "failed" ? "执行失败：" + esc(result.reason || "未知原因")
+          : p.status === "rejected" ? "店长已拒绝"
+          : p.status === "expired" ? "已过期未处理" : "";
+        return `<div class="order">
+          <div>
+            <div class="no">${esc(PROPOSAL_TYPE[p.action_type] || p.action_type)} #${p.id} <span class="tag ${p.status === "approved" ? "ok" : (p.status === "rejected" || p.status === "failed" ? "bad" : "")}">${esc(PROPOSAL_STATUS[p.status] || p.status)}</span></div>
+            ${proposalLines(p).map(l => `<div style="font-size:13px">${l}</div>`).join("")}
+            <div class="muted">${esc((p.created_at || "").replace("T", " ").slice(5, 16))}${pending && p.expires_at ? " · 有效期至 " + esc((p.expires_at || "").replace("T", " ").slice(5, 16)) : ""}</div>
+            ${resultText ? `<div class="muted" style="color:var(--ok)">${resultText}</div>` : ""}
+          </div>
+          ${pending ? `<div class="ops">
+            <button class="sub" data-id="${p.id}" data-approve="0">拒绝</button>
+            <button data-id="${p.id}" data-approve="1">确认执行</button>
+          </div>` : ""}
+        </div>`;
+      }).join("") : (cur === "pending" ? "暂无待确认提案" : "暂无提案");
+      $("#p-out").querySelectorAll("button[data-id]").forEach(b => (b.onclick = () => decide(b.dataset.id, b.dataset.approve === "1")));
+    } catch (e) { $("#p-out").textContent = e.message; }
+  };
+  const decide = async (id, approve) => {
+    const tip = approve ? "确认后将立即执行，是否继续？" : "拒绝后不会执行，是否继续？";
+    if (!window.confirm((approve ? "确认执行提案 #" : "确认拒绝提案 #") + id + "？\n" + tip)) return;
+    try {
+      const d = await api(`/proposals/${id}/decide`, {method: "POST", body: JSON.stringify({approve, confirm: approve, store_id: STORE})});
+      const st = d.proposal && d.proposal.status;
+      msg("#p-msg", st === "approved" ? "已确认执行" : st === "rejected" ? "已拒绝" : st === "failed" ? "执行失败" : "已处理", st === "approved");
+      load();
+    } catch (e) { msg("#p-msg", e.message); }
+  };
+  $("#p-filter").innerHTML = FILTERS.map(([v, label]) => `<button class="ghost" data-v="${v}" style="width:auto;padding:5px 12px;font-size:12px">${label}</button>`).join("");
+  $("#p-filter").querySelectorAll("button").forEach(b => (b.onclick = () => { cur = b.dataset.v; load(); }));
+  load();
 }
 
 /* ---------- 消息 ---------- */

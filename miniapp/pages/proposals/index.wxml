@@ -1,0 +1,33 @@
+<view class="page">
+  <view class="card">
+    <view class="row">
+      <view class="title">待确认提案</view>
+      <view class="muted">{{storeName}}</view>
+    </view>
+    <view class="muted tip">AI 仅提交申请，预订/退款须店长确认后才会执行</view>
+    <view wx:if="{{error}}" class="msg">{{error}}</view>
+  </view>
+
+  <view class="filters">
+    <view wx:for="{{filters}}" wx:key="value" class="chip {{filter === item.value ? 'on' : ''}}" data-v="{{item.value}}" bindtap="pick">{{item.label}}</view>
+  </view>
+
+  <view wx:if="{{loading && items.length === 0}}" class="card empty">加载中…</view>
+  <view wx:elif="{{items.length === 0}}" class="card empty">暂无提案</view>
+
+  <view class="card" wx:for="{{items}}" wx:key="id">
+    <view class="row">
+      <view class="title">{{item.typeLabel}} <text class="muted">#{{item.id}}</text></view>
+      <view class="tag {{item.statusClass}}">{{item.statusLabel}}</view>
+    </view>
+    <view class="lines">
+      <view class="line" wx:for="{{item.lines}}" wx:for-item="ln" wx:key="*this">{{ln}}</view>
+    </view>
+    <view class="muted">{{item.time}}{{item.expireText}}</view>
+    <view wx:if="{{item.resultText}}" class="result">{{item.resultText}}</view>
+    <view class="actions" wx:if="{{item.isPending}}">
+      <button class="mini sub" data-id="{{item.id}}" bindtap="reject">拒绝</button>
+      <button class="mini primary" data-id="{{item.id}}" bindtap="approve">确认执行</button>
+    </view>
+  </view>
+</view>

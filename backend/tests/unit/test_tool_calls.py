@@ -660,3 +660,13 @@ async def test_miniapp_proposal_endpoints_require_confirm(client, tenants) -> No
     )
     assert ok.status_code == 200
     assert ok.json()["proposal"]["status"] == "approved"
+
+    pending_after = await client.get(
+        "/api/v1/miniapp/proposals", params={"store_id": s1, "status": "pending"}
+    )
+    assert all(x["id"] != p["id"] for x in pending_after.json()["items"])
+
+    all_items = await client.get(
+        "/api/v1/miniapp/proposals", params={"store_id": s1, "status": "all"}
+    )
+    assert any(x["id"] == p["id"] and x["status"] == "approved" for x in all_items.json()["items"])

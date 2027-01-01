@@ -6,6 +6,7 @@
     </view>
     <view class="links">
       <text class="link" bindtap="goReviews">评价处理 ›</text>
+      <text class="link" bindtap="goProposals">待确认提案 ›</text>
     </view>
     <view wx:if="{{error}}" class="msg">{{error}}</view>
     <view wx:if="{{hint}}" class="msg ok">{{hint}}</view>

@@ -67,6 +67,10 @@ Page({
     wx.navigateTo({ url: "/pages/reviews/index" });
   },
 
+  goProposals() {
+    wx.navigateTo({ url: "/pages/proposals/index" });
+  },
+
   doAction(e) {
     const id = e.currentTarget.dataset.id;
     const action = e.currentTarget.dataset.action;

@@ -69,6 +69,11 @@
 
 .links {
   margin-top: 8px;
+  display: flex;
+}
+
+.link + .link {
+  margin-left: 14px;
 }
 
 .link {

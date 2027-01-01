@@ -104,6 +104,17 @@ const api = {
       data: payload,
     });
   },
+  proposals: function (storeId, status) {
+    return request(
+      "/api/v1/miniapp/proposals?store_id=" + storeId + (status ? "&status=" + status : "")
+    );
+  },
+  decideProposal: function (proposalId, approve, storeId) {
+    return request("/api/v1/miniapp/proposals/" + proposalId + "/decide", {
+      method: "POST",
+      data: { approve: approve, confirm: approve === true, store_id: storeId },
+    });
+  },
 };
 
 module.exports = { api: api, BASE: BASE, request: request };

@@ -483,7 +483,9 @@ async def list_action_proposals(
     from app.service.proposal_svc import list_proposals
 
     tenant_id = require_tenant_id(principal)
-    items = await list_proposals(tenant_id=tenant_id, store_id=store_id, status=status)
+    # status=all 或空串表示不过滤状态（用于「全部」页签）
+    effective_status = "" if status in ("all", "") else status
+    items = await list_proposals(tenant_id=tenant_id, store_id=store_id, status=effective_status)
     return {"items": items}
 
 
