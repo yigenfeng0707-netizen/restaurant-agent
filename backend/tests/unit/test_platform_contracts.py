@@ -179,6 +179,20 @@ class TestMeituanContract:
         expected = hashlib.sha256(b"a=1&b=2sec").hexdigest().upper()
         assert sign == expected
 
+    async def test_reply_missing_credentials_raises(self):
+        from app.config import get_settings
+
+        settings = get_settings()
+        old_id, old_secret = settings.meituan_app_id, settings.meituan_app_secret
+        settings.meituan_app_id, settings.meituan_app_secret = "", ""
+        try:
+            adapter = MeituanAdapter(mock=False)
+            ctx = TenantContext(tenant_id=1, store_id=1, channel=Channel.MEITUAN)
+            with pytest.raises(ValueError, match="美团凭证缺失"):
+                await adapter.reply_review(ctx, "rv_1", "抱歉")
+        finally:
+            settings.meituan_app_id, settings.meituan_app_secret = old_id, old_secret
+
 
 # ---- 抖音（spec 04 §2.3） ----
 
@@ -234,6 +248,15 @@ class TestDouyinContract:
         ctx_on.review_auto_reply = True
         result = await adapter.reply_review(ctx_on, "dy_seed_002", "谢谢", rating=4)
         assert result.startswith("mock:")
+
+    async def test_publish_review_reply_bypasses_manual_gate(self):
+        from app.platforms.mock import MockDouyinAdapter
+
+        adapter = MockDouyinAdapter()
+        ctx = _ctx(Channel.DOUYIN, self.TOKEN)
+        # 店长已人工确认：即使是差评且未开自动回复，也直接发布
+        result = await adapter.publish_review_reply(ctx, "dy_seed_001", "已人工确认的回复")
+        assert result == "mock:reply:dy_seed_001"
 
 
 # ---- POS 导入（spec 04 §2.4） ----

@@ -222,6 +222,10 @@ class DouyinAdapter:
 
         return await self._post_review_reply(ctx, review_id, text)
 
+    async def publish_review_reply(self, ctx: TenantContext, review_id: str, text: str) -> str:
+        """店长人工确认后的评价回复发布：差评/自动回复开关不再拦截。"""
+        return await self._post_review_reply(ctx, review_id, text)
+
     def _build_bad_review_suggestion(self, rating: int) -> str:
         """差评话术建议（仅人工确认用，不下发顾客）。"""
         return (

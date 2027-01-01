@@ -188,8 +188,12 @@ async def test_insights_drilldown(client, db_session, tenants):  # type: ignore[
     assert set(body["refunds"]) >= {"count", "amount", "recent"}
 
 
-async def test_review_reply_and_ignore(client, db_session, tenants):  # type: ignore[no-untyped-def]
+async def test_review_reply_and_ignore(client, db_session, tenants, monkeypatch):  # type: ignore[no-untyped-def]
+    import app.platforms.mock as mock_mod
+    import app.service.review_svc as review_svc_mod
     from app.models.trade import Review
+
+    monkeypatch.setattr(review_svc_mod, "make_adapter", lambda channel, *a, **kw: mock_mod.MockMeituanAdapter())
 
     tenant_id = tenants["t1"].id
     await _seed_store(db_session, tenant_id)
@@ -216,7 +220,10 @@ async def test_review_reply_and_ignore(client, db_session, tenants):  # type: ig
         json={"action": "reply", "content": "非常抱歉，已加派后厨人手"},
         headers=headers,
     )
-    assert replied.json()["reply_status"] == "replied"
+    body = replied.json()
+    assert body["reply_status"] == "replied"
+    assert body["published"] is True
+    assert body["platform_reply_id"] == "mock:reply:RV-1"
     await db_session.refresh(review)
     assert review.reply_content and "抱歉" in review.reply_content
 
@@ -224,3 +231,64 @@ async def test_review_reply_and_ignore(client, db_session, tenants):  # type: ig
         f"/api/v1/miniapp/reviews/{review.id}/reply", json={"action": "ignore"}, headers=headers
     )
     assert ignored.json()["reply_status"] == "ignored"
+
+
+async def test_review_reply_publish_failure_keeps_pending(client, db_session, tenants, monkeypatch):  # type: ignore[no-untyped-def]
+    import app.service.review_svc as review_svc_mod
+    from app.models.trade import Review
+
+    class _FailingAdapter:
+        mock = False
+
+        async def publish_review_reply(self, ctx, review_id, text):  # type: ignore[no-untyped-def]
+            raise RuntimeError("美团凭证缺失：app_id/app_secret 未配置")
+
+    monkeypatch.setattr(review_svc_mod, "make_adapter", lambda channel, *a, **kw: _FailingAdapter())
+
+    tenant_id = tenants["t1"].id
+    await _seed_store(db_session, tenant_id)
+    review = Review(
+        tenant_id=tenant_id, store_id=1, platform="美团", platform_review_id="RV-FAIL",
+        rating=1, content="菜是凉的", reply_status="pending", synced_at=datetime.now(UTC),
+    )
+    db_session.add(review)
+    await db_session.commit()
+    headers = await _mini_token(client)
+
+    resp = await client.post(
+        f"/api/v1/miniapp/reviews/{review.id}/reply",
+        json={"action": "reply", "content": "非常抱歉，马上为您处理"},
+        headers=headers,
+    )
+    assert resp.status_code == 502
+    assert "平台发布失败" in resp.json()["detail"]
+    await db_session.refresh(review)
+    assert review.reply_status == "pending"
+    assert review.reply_content is None
+
+
+async def test_review_reply_unsupported_platform_saves_locally(client, db_session, tenants):  # type: ignore[no-untyped-def]
+    from app.models.trade import Review
+
+    tenant_id = tenants["t1"].id
+    await _seed_store(db_session, tenant_id)
+    review = Review(
+        tenant_id=tenant_id, store_id=1, platform="微信小程序", platform_review_id="RV-WX",
+        rating=5, content="味道不错", reply_status="pending", synced_at=datetime.now(UTC),
+    )
+    db_session.add(review)
+    await db_session.commit()
+    headers = await _mini_token(client)
+
+    resp = await client.post(
+        f"/api/v1/miniapp/reviews/{review.id}/reply",
+        json={"action": "reply", "content": "感谢您的认可，欢迎再来"},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["reply_status"] == "replied"
+    assert body["published"] is False
+    assert "暂不支持接口回复" in body["note"]
+    await db_session.refresh(review)
+    assert review.reply_status == "replied"

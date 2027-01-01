@@ -354,6 +354,11 @@ class MeituanAdapter:
         """评价回复。合规：仅回复顾客主动咨询或已确认内容，不诱导好评。"""
         if self.mock:
             return f"mock:{review_id}"
+        cred = ctx.credential or CredentialData(
+            app_id=settings.meituan_app_id, app_secret=settings.meituan_app_secret
+        )
+        if not (cred.app_id and cred.app_secret):
+            raise ValueError("美团凭证缺失：app_id/app_secret 未配置")
         params = self._signed_params(ctx, {"review_id": review_id})
         async with httpx.AsyncClient(timeout=self._http_timeout) as client:
             resp = await client.post(
@@ -364,6 +369,10 @@ class MeituanAdapter:
         if str(data.get("code", "0")) != "0":
             raise RuntimeError(f"美团评价回复失败: {data}")
         return str(data.get("data", {}).get("reply_id") or review_id)
+
+    async def publish_review_reply(self, ctx: TenantContext, review_id: str, text: str) -> str:
+        """店长人工确认后的评价回复发布（不受自动回复策略限制）。"""
+        return await self.reply_review(ctx, review_id, text)
 
     # ---- 消息代发 ----
 

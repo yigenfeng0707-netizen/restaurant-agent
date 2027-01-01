@@ -60,8 +60,14 @@ Page({
   handle(id, payload) {
     api
       .reviewReply(id, payload)
-      .then(() => {
-        wx.showToast({ title: payload.action === "ignore" ? "已忽略" : "已回复", icon: "none" });
+      .then((r) => {
+        const title =
+          payload.action === "ignore"
+            ? "已忽略"
+            : r.published === false
+              ? "已保存（未发布到平台）"
+              : "已回复并发布";
+        wx.showToast({ title: title, icon: "none" });
         this.load();
       })
       .catch((err) => wx.showToast({ title: err.message, icon: "none" }));

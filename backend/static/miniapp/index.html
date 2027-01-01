@@ -407,8 +407,13 @@ async function pgReviews() {
   };
   const handle = async (id, payload) => {
     try {
-      await api(`/reviews/${id}/reply`, {method: "POST", body: JSON.stringify(payload)});
-      msg("#rv-msg", payload.action === "ignore" ? "已忽略" : "已回复", true);
+      const r = await api(`/reviews/${id}/reply`, {method: "POST", body: JSON.stringify(payload)});
+      const text = payload.action === "ignore"
+        ? "已忽略"
+        : r.published === false
+          ? "已保存本地回复（" + (r.note || "未发布到平台") + "）"
+          : "已回复并" + (r.note || "发布到平台");
+      msg("#rv-msg", text, payload.action === "ignore" || r.published !== false);
       load();
     } catch (e) { msg("#rv-msg", e.message); }
   };

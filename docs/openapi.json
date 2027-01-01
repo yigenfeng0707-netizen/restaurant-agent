@@ -5016,7 +5016,7 @@
         "tags": [
           "miniapp"
         ],
-        "summary": "回复/忽略评价（审计留痕）",
+        "summary": "回复/忽略评价（确认后发布平台并审计留痕）",
         "operationId": "reply_review_api_v1_miniapp_reviews__review_id__reply_post",
         "parameters": [
           {

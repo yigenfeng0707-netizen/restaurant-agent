@@ -936,17 +936,13 @@ async def reviews(
     }
 
 
-@router.post("/reviews/{review_id}/reply", summary="回复/忽略评价（审计留痕）")
+@router.post("/reviews/{review_id}/reply", summary="回复/忽略评价（确认后发布平台并审计留痕）")
 async def reply_review(
     review_id: int,
     body: dict,
     principal: Annotated[Principal, Depends(require_perm("review:write"))],
 ) -> dict:
-    from sqlalchemy import select
-
-    from app.db.session import AsyncSessionFactory
-    from app.models.trade import Review
-    from app.service.audit_svc import write_audit
+    from app.service.review_svc import ReviewPublishError, submit_review_reply
 
     action = str(body.get("action") or "reply")
     if action not in {"reply", "ignore"}:
@@ -955,29 +951,18 @@ async def reply_review(
     if action == "reply" and len(content) < 2:
         raise HTTPException(400, "回复内容过短")
 
-    async with AsyncSessionFactory() as session:
-        stmt = select(Review).where(Review.id == review_id)
-        if principal.tenant_id is not None:
-            stmt = stmt.where(Review.tenant_id == principal.tenant_id)
-        review = (await session.execute(stmt)).scalar_one_or_none()
-        if review is None:
-            raise HTTPException(404, "评价不存在")
-        before = review.reply_status
-        review.reply_status = "replied" if action == "reply" else "ignored"
-        review.reply_content = content if action == "reply" else None
-        await write_audit(
-            action=f"review.{action}",
-            resource="review",
+    try:
+        return await submit_review_reply(
+            review_id,
+            tenant_id=principal.tenant_id,
+            action=action,
+            content=content,
             actor_id=principal.user_id or None,
-            actor_type="user",
-            tenant_id=review.tenant_id,
-            resource_id=review.id,
-            detail={"before": before, "after": review.reply_status},
-            session=session,
         )
-        await session.commit()
-
-    return {"id": review_id, "reply_status": review.reply_status}
+    except LookupError as exc:
+        raise HTTPException(404, "评价不存在") from exc
+    except ReviewPublishError as exc:
+        raise HTTPException(502, f"平台发布失败：{exc}") from exc
 
 
 # ---------- 员工管理（仅店长：staff:read / staff:write） ----------
