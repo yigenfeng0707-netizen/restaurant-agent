@@ -23,6 +23,7 @@ from app.api.routers.webhook import douyin, meituan, wechat
 from app.config import get_settings
 from app.core.exceptions import AppError
 from app.core.logging import get_logger, setup_logging
+from app.core.web_security import csrf_required, csrf_token_valid, security_headers
 from app.service.quota_svc import init_gateway_metering
 
 settings = get_settings()
@@ -53,12 +54,28 @@ def create_app() -> FastAPI:
         openapi_url="/api/v1/openapi.json",
         lifespan=lifespan,
     )
+    # ---- CSRF 双提交守卫（spec 07 §6.3）----
+    # 注意注册顺序：先 CSRF 后 CORS，使 CORS 处于外层（403 响应同样带 CORS 头，跨域前端可读）。
+    @app.middleware("http")
+    async def csrf_guard_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
+        if csrf_required(request) and not csrf_token_valid(request):
+            return JSONResponse(
+                status_code=403,
+                content={"code": "CSRF_FAILED", "message": "CSRF 校验失败：缺少或无效的 X-CSRF-Token"},
+            )
+        return await call_next(request)
+
+    # CORS 白名单：RA_CORS_ORIGINS（逗号分隔）；空 = 不允许跨域（生产默认，dev 保留 vite 本地端口）
+    cors_origins = settings.cors_origin_list or (
+        [] if settings.is_prod else ["http://localhost:5173", "http://localhost:3000"]
+    )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173", "http://localhost:3000"] if not settings.is_prod else [],
+        allow_origins=cors_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Access-Token", "X-CSRF-Token", "X-Trace-Id"],
+        expose_headers=["X-Trace-Id"],
     )
     # API 响应默认脱敏（spec 05 §3.3）：JSON 响应中手机号等敏感字段打码
     from app.core.classification import MaskingResponseMiddleware
@@ -71,10 +88,19 @@ def create_app() -> FastAPI:
         try:
             response = await call_next(request)
         except AppError as exc:
-            return JSONResponse(
+            response = JSONResponse(
                 status_code=exc.http_status,
                 content={"code": exc.code, "message": exc.message, "details": exc.details},
             )
+        # 安全响应头（spec 07 §7）
+        for name, value in security_headers(
+            request.url.path,
+            is_prod=settings.is_prod,
+            cors_origins=settings.cors_origin_list,
+            cookie_cross_site=settings.cookie_cross_site,
+            admin_strict_csp=bool(getattr(request.app.state, "admin_strict_csp", False)),
+        ).items():
+            response.headers.setdefault(name, value)
         response.headers["X-Trace-Id"] = request.state.trace_id
         return response
 
@@ -104,10 +130,20 @@ def create_app() -> FastAPI:
         return {"app": "restaurant-agent", "version": "0.1.0", "docs": "/docs",
                 "admin": "/admin/", "miniapp": "/miniapp/", "customer": "/customer/"}
 
-    # 前端静态页（零构建单页：管理后台 /admin、门店端 H5 /miniapp、顾客扫码点餐 /customer）
-    static_dir = Path(__file__).resolve().parent.parent / "static"
-    if (static_dir / "admin").is_dir():
-        app.mount("/admin", StaticFiles(directory=static_dir / "admin", html=True), name="admin")
+    # 前端静态页（管理后台 /admin、旧管理后台 /admin-legacy、门店端 H5 /miniapp、顾客扫码点餐 /customer）
+    backend_root = Path(__file__).resolve().parent.parent
+    static_dir = backend_root / "static"
+    admin_setting = Path(settings.admin_static_dir)
+    admin_dir = admin_setting if admin_setting.is_absolute() else backend_root / admin_setting
+    if not (admin_dir / "index.html").is_file():
+        # 新 SPA dist 未构建/未注入 → 回落旧管理后台单页（可回滚，spec 07 §8.4）
+        admin_dir = static_dir / "admin-legacy"
+    # 新 SPA（无内联脚本）才开严格 CSP；回落旧页时不施加
+    app.state.admin_strict_csp = admin_dir != static_dir / "admin-legacy"
+    if (admin_dir / "index.html").is_file():
+        app.mount("/admin", StaticFiles(directory=admin_dir, html=True), name="admin")
+    if (static_dir / "admin-legacy").is_dir():
+        app.mount("/admin-legacy", StaticFiles(directory=static_dir / "admin-legacy", html=True), name="admin-legacy")
     if (static_dir / "miniapp").is_dir():
         app.mount("/miniapp", StaticFiles(directory=static_dir / "miniapp", html=True), name="miniapp")
     if (static_dir / "customer").is_dir():

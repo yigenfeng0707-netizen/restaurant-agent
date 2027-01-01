@@ -1,9 +1,10 @@
 /**
  * 请求封装
- * - BASE：后端地址（演示空间；正式环境换成自有已备案域名）
+ * - BASE：后端地址，统一从 utils/env.js 读取（环境切换只改 env.js 的 ENV）
  * - 令牌走 X-Access-Token：演示空间网关会注入自己的 Authorization 头，用它会 403
  */
-const BASE = "https://gsym236998-restaurant-agent.ms.show";
+const env = require("./env.js");
+const BASE = env.API_BASE;
 
 function request(path, options) {
   const opts = options || {};

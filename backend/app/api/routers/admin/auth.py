@@ -31,6 +31,7 @@ from app.core.security import (
     verify_password,
     verify_totp,
 )
+from app.core.web_security import CSRF_COOKIE_NAME, new_csrf_token
 from app.service.audit_svc import write_audit
 
 logger = get_logger("app.api.admin.auth")
@@ -63,15 +64,31 @@ def _client_ip(request: Request) -> str:
 
 
 def _set_session_cookie(response: Response, access_token: str) -> None:
-    """管理后台会话 Cookie：httpOnly + SameSite=Lax（魔搭 WAF 会拦截 Bearer 头）。"""
+    """管理后台会话 Cookie：httpOnly + SameSite（魔搭 WAF 会拦截 Bearer 头）。
+
+    - 模式 A（同域）：SameSite=Lax；模式 B（跨域 RA_COOKIE_CROSS_SITE=true）：SameSite=None; Secure
+    - 同时下发非 httpOnly 的 ra_csrf（CSRF 双提交令牌，spec 07 §6.3）
+    """
+    samesite = "none" if settings.cookie_cross_site else "lax"
+    secure = settings.is_prod or settings.cookie_cross_site
+    max_age = settings.access_token_expire_minutes * 60
     response.set_cookie(
         ACCESS_COOKIE_NAME,
         access_token,
-        max_age=settings.access_token_expire_minutes * 60,
+        max_age=max_age,
         httponly=True,
-        samesite="lax",
+        samesite=samesite,
         path="/",
-        secure=settings.is_prod,
+        secure=secure,
+    )
+    response.set_cookie(
+        CSRF_COOKIE_NAME,
+        new_csrf_token(),
+        max_age=max_age,
+        httponly=False,
+        samesite=samesite,
+        path="/",
+        secure=secure,
     )
 
 
@@ -482,6 +499,7 @@ async def logout(principal: CurrentPrincipal, response: Response, body: dict | N
         resource_id=principal.user_id,
     )
     response.delete_cookie(ACCESS_COOKIE_NAME, path="/")
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
     return {"status": "logged_out"}
 
 

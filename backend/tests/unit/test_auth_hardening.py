@@ -257,11 +257,18 @@ async def test_cookie_session_can_access_resources(anon_client, db_session, tena
         claims={"tenant_id": user.tenant_id, "role": "tenant_admin", "scope": "admin", "tv": 1},
     )
     anon_client.cookies.set("ra_access", token)
+    anon_client.cookies.set("ra_csrf", "csrf-token-1")
     ok = await anon_client.get("/api/v1/admin/auth/me")
     assert ok.status_code == 200 and ok.json()["user_id"] == user.id
 
+    # Cookie 会话的写请求必须带 CSRF 双提交头（spec 07 §6.3）
+    blocked = await anon_client.post("/api/v1/admin/auth/logout")
+    assert blocked.status_code == 403 and blocked.json()["code"] == "CSRF_FAILED"
+
     # 登出下发清 Cookie，且旧 Cookie（即使仍被客户端保留）因 token_version 递增而失效
-    out = await anon_client.post("/api/v1/admin/auth/logout")
+    out = await anon_client.post(
+        "/api/v1/admin/auth/logout", headers={"X-CSRF-Token": "csrf-token-1"}
+    )
     assert out.status_code == 200 and "ra_access" in out.headers.get("set-cookie", "")
     assert (await anon_client.get("/api/v1/admin/auth/me")).status_code == 401
 

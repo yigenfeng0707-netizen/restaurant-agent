@@ -101,11 +101,17 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 
 async function api(path, opts = {}) {
   const headers = {"Content-Type": "application/json", ...(opts.headers || {})};
+  const csrf = readCsrf();
+  if (csrf) headers["X-CSRF-Token"] = csrf;
   const resp = await fetch(API + path, {...opts, headers});
   if (resp.status === 401) { showLogin(); throw new Error("登录已过期"); }
   const data = await resp.json();
   if (!resp.ok) throw new Error(data.detail || data.message || JSON.stringify(data));
   return data;
+}
+function readCsrf() {
+  const m = document.cookie.match(/(?:^|; )ra_csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
 }
 function msg(sel, text, ok = false) { const el = $(sel); el.className = "msg " + (ok ? "ok" : "err"); el.textContent = text; }
 
@@ -202,7 +208,9 @@ async function loadQr(challenge) {
 $("#lg-pass").addEventListener("keydown", e => { if (e.key === "Enter") $("#lg-btn").click(); });
 $("#logout").onclick = async () => {
   try {
-    await fetch(API + "/auth/logout", {method: "POST"});
+    const csrf = readCsrf();
+    const headers = csrf ? {"X-CSRF-Token": csrf} : {};
+    await fetch(API + "/auth/logout", {method: "POST", headers});
   } catch (e) { /* 网络异常不阻断本地退出 */ }
   showLogin();
 };

@@ -139,6 +139,15 @@ class Settings(BaseSettings):
     wecom_webhook_url: str = ""   # 企业微信机器人
     metrics_retention_days: int = 90
 
+    # ---- 前后端分离（spec 07） ----
+    # 跨域白名单（逗号分隔）；空 = 不允许跨域（生产默认）。
+    # 禁止 "*"（浏览器禁止 * + credentials 组合，生产 _prod_guards 直接拒绝启动）。
+    cors_origins: str = ""
+    # true → 会话/CSRF Cookie 使用 SameSite=None; Secure（模式 B 跨域部署）
+    cookie_cross_site: bool = False
+    # 新管理后台 SPA dist 目录（相对 backend/ 或绝对路径）；缺省/不存在时回落 admin-legacy 旧单页
+    admin_static_dir: str = "static/admin"
+
     # ---- 备份 ----
     backup_full_hour: int = 3     # 每日全量备份时刻（凌晨低峰）
     backup_incr_minutes: int = 60  # 每小时增量
@@ -149,6 +158,11 @@ class Settings(BaseSettings):
     @property
     def is_prod(self) -> bool:
         return self.env == "prod"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """解析 RA_CORS_ORIGINS（逗号分隔，去空白、去空项）。"""
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @model_validator(mode="after")
     def _prod_guards(self) -> Settings:
@@ -170,6 +184,8 @@ class Settings(BaseSettings):
             errors.append("RA_DOUYIN_APP_SECRET 必须配置（否则抖音回调验签 fail-open）")
         if not self.dev_data_key_b64:
             errors.append("RA_DEV_DATA_KEY_B64 必须配置（字段级加密数据密钥；生产应由 KMS 注入）")
+        if "*" in self.cors_origin_list:
+            errors.append("RA_CORS_ORIGINS 不允许包含 *（必须显式白名单；* 与 credentials 不兼容）")
         if errors:
             raise ValueError("生产配置校验失败：\n  - " + "\n  - ".join(errors))
         return self
