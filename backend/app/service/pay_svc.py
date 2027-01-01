@@ -288,15 +288,30 @@ def _decode_json(resp) -> dict:
     return {}
 
 
-async def _alipay_post(method: str, params: dict, response_key: str) -> tuple[dict, dict]:
-    """调用支付宝网关：返回 (业务响应节点, 完整 JSON)。"""
+async def _alipay_form_post(params: dict) -> dict:
+    """以 UTF-8 表单 POST 支付宝网关。
+
+    网关对未声明 charset 的 form POST 会按 ISO-8859-1 解码，含中文的 biz_content
+    （如「餐费」商品名、中文退款原因）会因此验签报 isv.invalid-signature；
+    故显式以 UTF-8 编码请求体并在 Content-Type 声明 charset=utf-8。
+    """
     import httpx
 
+    body = urllib.parse.urlencode(params).encode("utf-8")
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(
+            settings.alipay_gateway,
+            content=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded; charset=utf-8"},
+        )
+    return _decode_json(resp)
+
+
+async def _alipay_post(method: str, params: dict, response_key: str) -> tuple[dict, dict]:
+    """调用支付宝网关：返回 (业务响应节点, 完整 JSON)。"""
     params = {**_alipay_common_params(method), **params}
     params["sign"] = _alipay_sign(params)
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(settings.alipay_gateway, data=params)
-    payload = _decode_json(resp)
+    payload = await _alipay_form_post(params)
     return (payload.get(response_key) or {}), payload
 
 
@@ -366,8 +381,6 @@ async def alipay_mini_user(code: str) -> dict:
 
 
 async def _alipay_precreate(payment, order) -> dict:
-    import httpx
-
     biz = json.dumps(
         {
             "out_trade_no": payment.out_trade_no,
@@ -389,9 +402,7 @@ async def _alipay_precreate(payment, order) -> dict:
         "biz_content": biz,
     }
     params["sign"] = _alipay_sign(params)
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(settings.alipay_gateway, data=params)
-    node = _decode_json(resp).get("alipay_trade_precreate_response") or {}
+    node = (await _alipay_form_post(params)).get("alipay_trade_precreate_response") or {}
     if node.get("code") != "10000":
         raise RuntimeError(f"支付宝下单失败：{node.get('sub_msg') or node.get('msg') or '未知错误'}")
     return {"qr_code": node.get("qr_code"), "out_trade_no": payment.out_trade_no}

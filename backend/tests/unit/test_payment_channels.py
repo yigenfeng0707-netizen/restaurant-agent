@@ -412,3 +412,56 @@ async def test_alipay_precreate_and_pending_confirm(client, db_session, tenants,
     assert confirm.status_code == 200, confirm.text
     assert confirm.json()["status"] == "pending"
     assert await _order_status(db_session, order["id"]) == "placed"
+
+
+async def test_alipay_form_post_utf8_charset(monkeypatch):  # type: ignore[no-untyped-def]
+    """含中文的 biz_content 走 POST 时必须声明 charset=utf-8，避免网关 Latin-1 解码导致验签失败。"""
+    import json
+    import urllib.parse
+    from types import SimpleNamespace
+
+    import app.service.pay_svc as pay_svc
+    import httpx
+
+    captured: dict = {}
+
+    class _Resp:
+        content = json.dumps(
+            {
+                "alipay_trade_create_response": {"code": "10000"},
+                "alipay_trade_precreate_response": {"code": "10000", "qr_code": "https://qr/demo"},
+            }
+        ).encode("utf-8")
+
+    class _Client:
+        def __init__(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
+            pass
+
+        async def __aenter__(self):  # type: ignore[no-untyped-def]
+            return self
+
+        async def __aexit__(self, *args) -> None:  # type: ignore[no-untyped-def]
+            return None
+
+        async def post(self, url, content=None, headers=None, data=None):  # type: ignore[no-untyped-def]
+            captured.update({"url": url, "content": content, "headers": headers, "data": data})
+            return _Resp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(pay_svc, "_alipay_sign", lambda params: "SIGN_BASE64")
+
+    biz = json.dumps({"subject": "A001 餐费"}, ensure_ascii=False, separators=(",", ":"))
+    node, _ = await pay_svc._alipay_post("alipay.trade.create", {"biz_content": biz}, "alipay_trade_create_response")
+    assert node["code"] == "10000"
+    assert captured["data"] is None
+    assert captured["headers"]["Content-Type"] == "application/x-www-form-urlencoded; charset=utf-8"
+    form = urllib.parse.parse_qs(captured["content"].decode("utf-8"))
+    assert json.loads(form["biz_content"][0])["subject"] == "A001 餐费"
+    assert form["sign"] == ["SIGN_BASE64"]
+
+    payment = SimpleNamespace(out_trade_no="P1", amount=0.01)
+    order = SimpleNamespace(order_no="SC1", platform_order_id="SC1")
+    pre = await pay_svc._alipay_precreate(payment, order)
+    assert pre["qr_code"] == "https://qr/demo"
+    biz2 = json.loads(urllib.parse.parse_qs(captured["content"].decode("utf-8"))["biz_content"][0])
+    assert biz2["subject"] == "SC1 餐费"
