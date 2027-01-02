@@ -13,6 +13,7 @@ from sqlalchemy import (
     Identity,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -208,8 +209,69 @@ class ActionProposal(Base, TimestampMixin, TenantScopedMixin):
     )
 
 
+class AgentMemory(Base, TimestampMixin, TenantScopedMixin):
+    """长期记忆（阶段 4）：跨会话保留的顾客偏好 / 店主备注，按主体有界存储。
+
+    隐私约束：仅存结构化短句（≤60 字），抽取时剥离手机号/证件号等长数字串，
+    含敏感词（密码/银行卡等）整条丢弃；每条记忆可按 id 删除；自动记忆默认 90 天过期。
+    """
+
+    __tablename__ = "agent_memories"
+    __data_level_default__ = DataLevel.L2
+    __data_level__ = {"content": DataLevel.L3}
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    store_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    scope: Mapped[str] = mapped_column(String(16), nullable=False)  # customer | owner
+    subject_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    memory_type: Mapped[str] = mapped_column(String(16), nullable=False, default="preference")
+    content: Mapped[str] = mapped_column(String(200), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="auto")
+    confidence: Mapped[float] = mapped_column(
+        Numeric(4, 3), nullable=False, default=0.8, server_default="0.8"
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "store_id", "scope", "subject_key", "content_hash",
+            name="agent_memories_key",
+        ),
+        CheckConstraint("scope IN ('customer','owner')", "agent_memories_scope_check"),
+    )
+
+
+class AgentFeedback(Base, TimestampMixin, TenantScopedMixin):
+    """助手回复反馈（阶段 4 反馈飞轮）：店长/顾客对 AI 回复赞踩，沉淀为评测难例。"""
+
+    __tablename__ = "agent_feedbacks"
+    __data_level_default__ = DataLevel.L2
+    __data_level__ = {"user_text": DataLevel.L3, "reply_text": DataLevel.L3}
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    store_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    scope: Mapped[str] = mapped_column(String(16), nullable=False, default="owner")
+    subject_key: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    session_key: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    intent: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    skill: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    rating: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # 1 赞 / -1 踩
+    reason: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    user_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tool_names: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    meta: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+
+    __table_args__ = (
+        CheckConstraint("rating IN (-1, 1)", "agent_feedbacks_rating_check"),
+    )
+
+
 __all__ = [
     "ActionProposal",
+    "AgentFeedback",
+    "AgentMemory",
     "ForecastAccuracy",
     "GuardrailAudit",
     "GuardrailRule",

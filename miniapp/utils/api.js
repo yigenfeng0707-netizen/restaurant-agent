@@ -64,6 +64,18 @@ const api = {
       data: { store_id: storeId, date: date || "" },
     });
   },
+  assistantChat: function (storeId, text) {
+    return request("/api/v1/miniapp/assistant/chat", {
+      method: "POST",
+      data: { store_id: storeId, text: text },
+    });
+  },
+  assistantFeedback: function (payload) {
+    return request("/api/v1/miniapp/assistant/feedback", {
+      method: "POST",
+      data: payload,
+    });
+  },
   messages: function (storeId, page) {
     return request("/api/v1/miniapp/messages?store_id=" + storeId + "&page=" + (page || 1));
   },

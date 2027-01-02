@@ -1,0 +1,12 @@
+.who {
+  font-size: 12px;
+  color: #8a90a0;
+  margin-bottom: 4px;
+}
+
+.content {
+  display: block;
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.7;
+}

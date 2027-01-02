@@ -122,3 +122,16 @@
 - M4 生产化：可用率≥99%；计费配额生效（超额降级可见）；单店适配≤10 分钟。
 - M6 平台接入：平台消息 P95≤3s；同步延迟≤10 分钟；护栏抽查 200 条拦截率 100%。
 - M9 规模化：300 店水位压测通过；月度成本不超预算。
+
+## 12. AI 原生演进（2027-01，P15，详见 docs/TODO.md）
+
+在既有「意图 → 技能 → 护栏」主链路之上叠加四层能力：
+
+- **有界自治工具循环**：`agent/tool_loop.py` 以 tool_calls 调用角色白名单工具（步数/超时/token 三闸）；
+  写操作只落 `action_proposals`（pending），店长二次确认后由 `proposal_svc` 确定性执行并写审计。
+- **店主经营助手**：`agent/owner_assistant.py`（`POST /api/v1/miniapp/assistant/chat`）覆盖简报/备货/采购单提案，
+  顾客侧投诉技能 `complaint_handle` 同走工具循环。
+- **长期记忆**：`agent_memories` 跨会话保留顾客忌口/偏好与店主备注（规则抽取、隐私过滤、同主体上限 20 条、
+  90 天过期、可按 id 删除），经 Prompt 的【长期记忆】块注入工具循环。
+- **评测与反馈飞轮**：`backend/evals/cases.yaml` + `scripts/run_eval.py` 离线评测基线（CI 门禁 0.95）；
+  `agent_feedbacks` 收集赞踩，`/miniapp/assistant/feedback/summary` 输出满意度与点踩难例回流评测集。

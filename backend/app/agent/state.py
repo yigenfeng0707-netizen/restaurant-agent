@@ -116,6 +116,8 @@ class DialogContext:
     daily_metrics: dict[str, Any] = field(default_factory=dict)
     standard_answers: dict[str, str] = field(default_factory=dict)  # R4 价格标准答案
     escalate_reason: str = ""
+    # 阶段 4 长期记忆：跨会话的顾客偏好/店主备注（有界、可删，由 context 装配注入）
+    memories: list[str] = field(default_factory=list)
 
     # 运行标记
     fallback_mode: bool = False

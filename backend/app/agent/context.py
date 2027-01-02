@@ -164,5 +164,21 @@ async def assemble(ctx) -> None:
     except Exception as e:
         logger.warning("standard_answers 装配失败", tenant_id=tenant_id, store_id=store_id, error=str(e))
 
+    # 阶段 4 长期记忆：顾客侧按 customer_hash 读取未过期偏好（有界 5 条）
+    if ctx.role == "customer" and ctx.customer_hash:
+        try:
+            from app.service.memory_svc import load_memories
+
+            memories = await load_memories(
+                tenant_id=tenant_id,
+                store_id=store_id,
+                scope="customer",
+                subject_key=ctx.customer_hash,
+            )
+            if memories:
+                ctx.memories = memories
+        except Exception as e:
+            logger.warning("长期记忆装配失败", tenant_id=tenant_id, store_id=store_id, error=str(e))
+
 
 __all__ = ["assemble"]

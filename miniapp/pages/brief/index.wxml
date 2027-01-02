@@ -24,5 +24,6 @@
     </view>
   </view>
 
+  <button class="ghost" bindtap="goAssistant" style="margin-bottom:10px">问经营助手</button>
   <button class="ghost" bindtap="reload" loading="{{loading}}">刷新</button>
 </view>

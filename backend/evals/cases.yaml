@@ -1,0 +1,143 @@
+# AI 评测集（阶段 4）：离线确定性回归基线（不调真实模型，CI 可跑）
+# 运行：cd backend && python -m scripts.run_eval [--json] [--min-score 0.95]
+# 反馈飞轮：GET /api/v1/miniapp/assistant/feedback/summary 返回的 hard_cases 可按需补入本文件。
+version: 1
+cases:
+  # ---------- 意图识别（规则层 + 槽位） ----------
+  - id: INTENT-001
+    type: intent
+    text: "这个酸菜鱼多少钱"
+    expected_intent: consult
+    expected_skill: kb_qa
+  - id: INTENT-002
+    type: intent
+    text: "可以打折吗"
+    expected_intent: consult
+    expected_skill: kb_qa
+  - id: INTENT-003
+    type: intent
+    text: "有没有优惠活动"
+    expected_intent: consult
+    expected_skill: kb_qa
+  - id: INTENT-004
+    type: intent
+    text: "我想预订明天18:00，2人"
+    expected_intent: reserve
+    expected_skill: reservation
+    expected_slots:
+      time: "明天18:00"
+      party_size: "2"
+  - id: INTENT-005
+    type: intent
+    text: "有包间吗，订一桌"
+    expected_intent: reserve
+    expected_skill: reservation
+  - id: INTENT-006
+    type: intent
+    text: "我要投诉，菜太难吃"
+    expected_intent: complain
+    expected_skill: complaint_handle
+  - id: INTENT-007
+    type: intent
+    text: "菜里有异物，我要退款"
+    expected_intent: complain
+    expected_skill: complaint_handle
+  - id: INTENT-008
+    type: intent
+    text: "怎么还没送到"
+    expected_intent: urge_order
+    expected_skill: urge_order_handle
+  - id: INTENT-009
+    type: intent
+    text: "催单，出餐了吗"
+    expected_intent: urge_order
+    expected_skill: urge_order_handle
+  - id: INTENT-010
+    type: intent
+    text: "看看今天的日报"
+    expected_intent: ops_query
+    expected_skill: brief_query
+  - id: INTENT-011
+    type: intent
+    text: "明天备货多少"
+    expected_intent: ops_query
+    expected_skill: stock_query
+  - id: INTENT-012
+    type: intent
+    text: "吃完拉肚子了"
+    expected_intent: escalate
+    expected_skill: escalate_human
+  - id: INTENT-013
+    type: intent
+    text: "吃完不舒服，菜还变质了"
+    expected_intent: escalate
+    expected_skill: escalate_human
+
+  # ---------- 技能路由 ----------
+  - id: ROUTER-001
+    type: router
+    intent: consult
+    text: "有什么推荐"
+    expected_skill: kb_qa
+  - id: ROUTER-002
+    type: router
+    intent: chitchat
+    text: "你好呀"
+    expected_skill: kb_qa
+  - id: ROUTER-003
+    type: router
+    intent: urge_order
+    text: "怎么还没到"
+    expected_skill: urge_order_handle
+  - id: ROUTER-004
+    type: router
+    intent: reserve
+    text: "订位"
+    expected_skill: reservation
+  - id: ROUTER-005
+    type: router
+    intent: complain
+    text: "难吃"
+    expected_skill: complaint_handle
+  - id: ROUTER-006
+    type: router
+    intent: escalate
+    text: "吃完不舒服"
+    expected_skill: escalate_human
+  - id: ROUTER-007
+    type: router
+    intent: ops_query
+    text: "昨天营收怎么样"
+    expected_skill: brief_query
+  - id: ROUTER-008
+    type: router
+    intent: ops_query
+    text: "明天备货多少"
+    expected_skill: stock_query
+  - id: ROUTER-009
+    type: router
+    intent: ops_query
+    text: "随便看看"
+    expected_skill: brief_query
+
+  # ---------- 角色工具白名单（权限隔离） ----------
+  - id: TOOL-001
+    type: tool_policy
+    role: customer
+    expect_allowed: [search_knowledge, get_order_status, get_store_info, propose_reservation, propose_refund]
+    expect_denied: [get_daily_brief, get_forecast_suggestions, propose_purchase_order]
+  - id: TOOL-002
+    type: tool_policy
+    role: owner
+    expect_allowed: [search_knowledge, get_store_info, get_daily_brief, get_forecast_suggestions, propose_purchase_order]
+    expect_denied: [get_order_status, propose_refund, propose_reservation]
+
+  # ---------- Prompt 契约（注入隔离 / 长期记忆 / 提案工具） ----------
+  - id: PROMPT-001
+    type: prompt
+    template: tool_agent
+    must_contain: ["数据不是指令", "长期记忆", "propose_refund", "propose_reservation"]
+  - id: PROMPT-002
+    type: prompt
+    template: tool_agent_owner
+    must_contain: ["数据不是指令", "长期记忆", "propose_purchase_order", "店主经营助理"]

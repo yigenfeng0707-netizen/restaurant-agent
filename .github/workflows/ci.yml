@@ -114,6 +114,9 @@ jobs:
       - name: 护栏测试集全量回归（≥100 条，独立门禁）
         working-directory: backend
         run: pytest tests/guardrail -m guardrail -q --no-cov  # 独立门禁：按用例数计，不套全局覆盖率
+      - name: AI 评测集基线（意图/路由/工具白名单/Prompt 契约）
+        working-directory: backend
+        run: python -m scripts.run_eval --min-score 0.95
 
   build:
     needs: [lint, unit-test, openapi-contract, web-admin]

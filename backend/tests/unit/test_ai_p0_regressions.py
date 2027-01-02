@@ -169,6 +169,15 @@ async def test_p0_skill_handoff_sets_auto_send_false(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr("app.rag.index.hybrid_search", _noop_search)
 
+    # 阶段 3：complaint_handle 已纳入工具循环；本用例验证「技能路径」的 handoff 语义，
+    # 令工具循环回退以命中技能分支。
+    from app.agent.tool_loop import ToolLoopResult
+
+    async def _fallback_loop(*a, **kw):  # type: ignore[no-untyped-def]
+        return ToolLoopResult(fallback=True)
+
+    monkeypatch.setattr("app.agent.tool_loop.run_tool_loop", _fallback_loop)
+
     out = await orchestrator.handle(
         {"tenant_id": 1, "store_id": 1, "msg_id": "m1", "content": {"text": "上错菜了"}}
     )

@@ -91,6 +91,7 @@ th{color:var(--muted);font-weight:400}
 <div id="tabs" style="display:flex">
   <div data-p="orders" class="on">订单</div>
   <div data-p="proposals">提案</div>
+  <div data-p="assistant">助手</div>
   <div data-p="menu">菜品</div>
   <div data-p="insights">经营</div>
   <div data-p="reviews">评价</div>
@@ -187,7 +188,7 @@ function enter() {
 document.querySelectorAll("#tabs div").forEach(t => t.onclick = () => nav(t.dataset.p));
 function nav(p) {
   document.querySelectorAll("#tabs div").forEach(t => t.classList.toggle("on", t.dataset.p === p));
-  ({orders: pgOrders, proposals: pgProposals, menu: pgMenu, insights: pgInsights, reviews: pgReviews, staff: pgStaff, print: pgPrint, dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
+  ({orders: pgOrders, proposals: pgProposals, assistant: pgAssistant, menu: pgMenu, insights: pgInsights, reviews: pgReviews, staff: pgStaff, print: pgPrint, dash: pgDash, brief: pgBrief, forecast: pgForecast, msg: pgMsg})[p]();
 }
 
 /* ---------- 订单工作台 ---------- */
@@ -616,6 +617,62 @@ async function pgDash() {
       <div class="card"><div class="muted">客单价</div><div class="big" style="font-size:20px">¥${esc(d.avg_ticket)}</div></div>
       <div class="card"><div class="muted">差评数</div><div class="big" style="font-size:20px;color:${Number(d.bad_review_count) ? "var(--bad)" : "var(--ok)"}">${esc(d.bad_review_count)}</div></div>`;
   } catch (e) { $("#d-out").textContent = e.message; }
+}
+
+/* ---------- 经营助手（工具循环：简报/备货/采购单提案 + 赞踩反馈飞轮） ---------- */
+const ASK_LOG = [];
+async function pgAssistant() {
+  const logHtml = ASK_LOG.length ? ASK_LOG.map((m, i) => {
+    const fb = m.role === "assistant"
+      ? (m.rating ? `<div class="muted" style="margin-top:4px">已反馈${m.rating === 1 ? " 👍" : " 👎"}</div>`
+        : `<div style="margin-top:4px"><button class="fb-btn" data-idx="${i}" data-r="1" style="display:inline-block;width:auto;padding:2px 8px;font-size:12px">👍 有用</button>
+           <button class="fb-btn" data-idx="${i}" data-r="-1" style="display:inline-block;width:auto;padding:2px 8px;font-size:12px;margin-left:6px">👎 没用</button></div>`)
+      : "";
+    return `<div class="order"><div><div class="no">${m.role === "user" ? "我" : "助手"}</div><div style="font-size:13px;white-space:pre-wrap">${esc(m.text)}</div>${fb}</div></div>`;
+  }).join("") : '<div class="muted">还没有对话，先问一句试试</div>';
+  $("#body").innerHTML = `<div class="card">
+    <h3>经营助手</h3>
+    <div class="muted">可问：昨天营收怎么样？明天备货多少？把明天备货转采购单（说「记住：…」可让我长期记住你的习惯）</div>
+    <div id="a-log" style="margin-top:10px">${logHtml}</div>
+    <div id="a-msg" class="msg"></div>
+    <input id="a-input" placeholder="输入经营问题，如：昨天营收怎么样？">
+    <button id="a-send" style="margin-top:8px">发送</button>
+  </div>`;
+  document.querySelectorAll(".fb-btn").forEach(btn => {
+    btn.onclick = async () => {
+      const idx = Number(btn.dataset.idx);
+      const rating = Number(btn.dataset.r);
+      const m = ASK_LOG[idx];
+      if (!m) return;
+      try {
+        await api("/assistant/feedback", {method: "POST", body: JSON.stringify({
+          store_id: STORE, rating, user_text: m.userText || "", reply_text: m.text,
+          intent: m.intent || "", skill: m.skill || "", tool_names: m.tools || [],
+        })});
+        m.rating = rating;
+        pgAssistant();
+      } catch (e) { msg("#a-msg", "反馈失败：" + e.message); }
+    };
+  });
+  const send = async () => {
+    const text = $("#a-input").value.trim();
+    if (!text) return;
+    ASK_LOG.push({role: "user", text});
+    $("#a-input").value = "";
+    $("#a-send").disabled = true;
+    try {
+      const d = await api("/assistant/chat", {method: "POST", body: JSON.stringify({store_id: STORE, text})});
+      ASK_LOG.push({
+        role: "assistant", text: d.reply || "（无回复）", userText: text,
+        intent: d.intent || "", skill: d.skill || "", tools: d.tools || [], rating: 0,
+      });
+      if (d.proposal_ids && d.proposal_ids.length) msg("#a-msg", "已生成提案 #" + d.proposal_ids.join("、") + "，请到「提案」页确认", true);
+    } catch (e) { ASK_LOG.push({role: "assistant", text: "请求失败：" + e.message, rating: 0}); }
+    $("#a-send").disabled = false;
+    pgAssistant();
+  };
+  $("#a-send").onclick = send;
+  $("#a-input").addEventListener("keydown", e => { if (e.key === "Enter") send(); });
 }
 
 /* ---------- 简报 ---------- */

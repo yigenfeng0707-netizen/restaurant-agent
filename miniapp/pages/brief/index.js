@@ -39,6 +39,10 @@ Page({
       .then(() => this.setData({ loading: false }));
   },
 
+  goAssistant() {
+    wx.navigateTo({ url: "/pages/assistant/index" });
+  },
+
   onCard(e) {
     const card = this.data.cards[Number(e.currentTarget.dataset.i)];
     if (!card) return;

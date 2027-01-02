@@ -490,3 +490,48 @@
 - W2：`admin-web/`（React 18 + Vite + TS + openapi-typescript/openapi-fetch）9 页面 + 登录/改密/2FA/恢复码状态机 + vitest 12 例（Login 状态机 / client 401+CSRF / Table+Pagination）；构建 JS gzip 65.5KB（预算 300KB）；CI 新增 `web-admin` 与 `openapi-contract` 作业；Dockerfile 多阶段构建 dist → `/app/static/admin`；旧页迁至 `/admin-legacy/`。
 - W3：CSRF 双提交（`ra_csrf` + `X-CSRF-Token`，Cookie 会话强制，Header 令牌与 pay/webhook 豁免）；安全头 + 新 SPA 严格 CSP；模式 B nginx 样例（`admin-web/nginx.conf` + `admin-web/Dockerfile`）；部署与回滚手册：`docs/web-separation-deploy.md`。
 - W4：评估结论入档 `docs/web-h5-evaluation.md`（门店端/顾客端 H5 暂不工程化）。
+
+## P15 AI 原生演进（阶段 1-4）✅
+
+> 目标：从「固定技能路由」升级为「有界自治 Agent」——模型可调工具但不直接写库，
+> 长期记忆跨会话保留偏好，评测集与反馈飞轮驱动持续迭代。
+
+### 阶段 1：tool_calls 与提案审批账本 ✅
+
+- ✅ 双协议 tool_calls（OpenAI 兼容 + Anthropic Messages）与有界 ReAct 工具循环 `agent/tool_loop.py`
+  （步数/超时/token 预算三闸，超限回退既有技能）
+- ✅ 工具注册表 `agent/tools.py`：只读工具 search_knowledge/get_order_status/get_store_info；
+  提案型写工具 propose_reservation/propose_refund（角色白名单 + 服务端注入租户/门店）
+- ✅ 动作提案账本 `action_proposals`（迁移 202701010100）+ `service/proposal_svc.py`：
+  pending → 店长二次确认 → 确定性执行（退款走支付宝）→ 审计；小程序「待确认提案」页
+
+### 阶段 2：经营闭环（备货/简报/差评）✅
+
+- ✅ 备货转采购单：提案类型 purchase_order + forecast_svc 聚合 + `/miniapp/forecast/purchase-order`
+- ✅ 简报行动卡：brief 任务生成 action_cards + `/miniapp/brief` 返回（H5/原生小程序展示）
+- ✅ 差评回复确认后真实发布到平台（review_svc）
+
+### 阶段 3：工具循环覆盖店主经营问答与投诉 ✅
+
+- ✅ `agent/owner_assistant.py` + `POST /api/v1/miniapp/assistant/chat`：店主侧角色（prompt tool_agent_owner、
+  场景 ops_qa），工具 get_daily_brief/get_forecast_suggestions/propose_purchase_order
+- ✅ 顾客侧 complaint_handle 纳入 TOOL_LOOP_SKILLS；TOOL_AGENT prompt 补投诉规则
+- ✅ H5 门店端「助手」页签 + 原生小程序 `pages/assistant`（简报页入口）
+- ✅ 测试 tests/unit/test_owner_assistant.py
+
+### 阶段 4：长期记忆 + 评测集与反馈飞轮 ✅
+
+- ✅ 长期记忆 `agent_memories`（迁移 202701020100）+ `service/memory_svc.py`：
+  规则抽取忌口/偏好/过敏/「记住：…」备注（零模型成本）；隐私红线（长数字串/敏感词整条丢弃）；
+  同主体去重 + 上限 20 条 + 90 天过期 + 按 id 删除
+- ✅ 记忆注入：顾客侧 context.assemble 按 customer_hash 装配；店主侧 owner_assistant 按 owner:{user_id}；
+  TOOL_AGENT / TOOL_AGENT_OWNER prompt 增加【长期记忆】块（与工具数据冲突时以工具数据为准）
+- ✅ 记忆管理接口：`GET /miniapp/assistant/memories`、`DELETE /miniapp/assistant/memories/{id}`
+- ✅ 反馈飞轮 `agent_feedbacks` + `service/feedback_svc.py`：
+  `POST /miniapp/assistant/feedback`（赞/踩 + 原因 + 意图/技能快照）、
+  `GET /miniapp/assistant/feedback/summary`（整体/技能/意图满意度 + 点踩难例回流评测集）；
+  H5 与原生小程序助手回复增加 👍/👎
+- ✅ 评测集 `backend/evals/cases.yaml`（26 条：意图 13 / 路由 9 / 工具白名单 2 / Prompt 契约 2）+
+  离线跑分 `scripts/run_eval.py`（不调真实模型、CI 可跑，分数线 0.95），已接入 CI unit-test 作业
+- ✅ 测试 tests/unit/test_memory_eval_feedback.py（9 例）；全量 pytest + 护栏回归 + ruff + 评测 26/26 全绿
+- ✅ OpenAPI 重导出（89 路径 / 99 操作）

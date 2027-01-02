@@ -17,7 +17,7 @@ from typing import Any
 
 from app.agent.prompts import TEMPLATES, render
 from app.agent.state import DialogContext
-from app.agent.tools import ToolContext, execute_tool, list_tool_schemas
+from app.agent.tools import OWNER, ToolContext, execute_tool, list_tool_schemas
 from app.config import get_settings
 from app.core.logging import get_logger
 from app.core.tenant import TenantContext
@@ -27,6 +27,7 @@ logger = get_logger("app.agent.tool_loop")
 
 # 提案已生成但步数/预算耗尽时的固定告知（非模型自由发挥，避免重复承诺）
 PROPOSAL_PENDING_REPLY = "已为您记录需求，店长确认后会尽快回复您～"
+OWNER_PROPOSAL_PENDING_REPLY = "已生成采购单提案，请在「提案」页确认后执行。"
 
 
 @dataclass
@@ -51,12 +52,14 @@ def _parse_arguments(raw: str) -> dict[str, Any]:
 
 
 def _build_messages(ctx: DialogContext) -> list[dict[str, Any]]:
+    template_key = "tool_agent_owner" if ctx.role == OWNER else "tool_agent"
     prompt = render(
-        TEMPLATES["tool_agent"],
+        TEMPLATES[template_key],
         store_name=ctx.store_name,
         role=ctx.role or "customer",
         kb_hits="\n".join(f"- {h}" for h in ctx.kb_hits) if ctx.kb_hits else "无",
         order_snapshot=ctx.order_snapshot or "无",
+        memories="\n".join(f"- {m}" for m in ctx.memories) if ctx.memories else "无",
         history=ctx.history_text(),
         user_msg=ctx.user_msg,
     )
@@ -99,9 +102,14 @@ async def run_tool_loop(
     proposal_ids: list[int] = []
     notify_owner = False
 
+    pending_reply = (
+        OWNER_PROPOSAL_PENDING_REPLY if tool_ctx.role == OWNER else PROPOSAL_PENDING_REPLY
+    )
+    scene = "ops_qa" if tool_ctx.role == OWNER else "customer_chat"
+
     def _proposal_result() -> ToolLoopResult:
         return ToolLoopResult(
-            text=PROPOSAL_PENDING_REPLY,
+            text=pending_reply,
             usage_tokens=usage,
             steps=steps,
             tool_names=tool_names,
@@ -126,7 +134,7 @@ async def run_tool_loop(
             )
 
         resp = await gateway.chat(
-            scene="customer_chat",
+            scene=scene,
             tenant_id=ctx.tenant_id,
             store_id=ctx.store_id,
             messages=messages,

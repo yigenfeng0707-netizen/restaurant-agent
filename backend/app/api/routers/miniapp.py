@@ -452,6 +452,126 @@ async def create_purchase_order(
     return result
 
 
+@router.post("/assistant/chat", summary="店主经营助手（工具循环：简报/备货/采购单提案）")
+async def assistant_chat(
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("tenant:read"))],
+) -> dict:
+    from app.agent.owner_assistant import handle_owner
+
+    tenant_id = require_tenant_id(principal)
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, "缺少 text")
+    store_id = body.get("store_id")
+    if store_id is None:
+        raise HTTPException(400, "缺少 store_id")
+    try:
+        return await handle_owner(
+            {
+                "tenant_id": tenant_id,
+                "store_id": int(store_id),
+                "text": text,
+                "user_id": principal.user_id or "device",
+                "session_key": body.get("session_key"),
+            }
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "经营助手暂时不可用，请稍后重试") from exc
+
+
+# ---------- 长期记忆与反馈飞轮（阶段 4） ----------
+
+
+@router.get("/assistant/memories", summary="长期记忆列表（店主备注/顾客偏好）")
+async def assistant_memories(
+    store_id: int,
+    principal: Annotated[Principal, Depends(require_perm("tenant:read"))],
+    scope: str = "owner",
+    subject_key: str | None = None,
+) -> dict:
+    from app.service.memory_svc import list_memories
+
+    tenant_id = require_tenant_id(principal)
+    if scope not in ("owner", "customer"):
+        raise HTTPException(400, "scope 需为 owner 或 customer")
+    items = await list_memories(
+        tenant_id=tenant_id, store_id=store_id, scope=scope, subject_key=subject_key
+    )
+    return {"items": items}
+
+
+@router.delete("/assistant/memories/{memory_id}", summary="删除一条长期记忆")
+async def assistant_memory_forget(
+    memory_id: int,
+    store_id: int,
+    principal: Annotated[Principal, Depends(require_perm("tenant:read"))],
+) -> dict:
+    from app.service.memory_svc import forget_memory
+
+    tenant_id = require_tenant_id(principal)
+    ok = await forget_memory(tenant_id=tenant_id, store_id=store_id, memory_id=memory_id)
+    if not ok:
+        raise HTTPException(404, "记忆不存在")
+    return {"ok": True}
+
+
+@router.post("/assistant/feedback", summary="助手回复反馈（赞/踩 → 评测难例）")
+async def assistant_feedback(
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("tenant:read"))],
+) -> dict:
+    from app.service.feedback_svc import record_feedback
+
+    tenant_id = require_tenant_id(principal)
+    store_id = body.get("store_id")
+    if store_id is None:
+        raise HTTPException(400, "缺少 store_id")
+    raw_rating = body.get("rating")
+    if isinstance(raw_rating, str):
+        rating = 1 if raw_rating in ("up", "1", "+1") else (-1 if raw_rating in ("down", "-1") else 0)
+    else:
+        try:
+            rating = int(raw_rating or 0)
+        except (TypeError, ValueError):
+            rating = 0
+    if rating not in (-1, 1):
+        raise HTTPException(400, "rating 需为 1（赞）或 -1（踩）")
+    try:
+        return await record_feedback(
+            tenant_id=tenant_id,
+            store_id=int(store_id),
+            rating=rating,
+            scope="owner",
+            subject_key=f"owner:{principal.user_id or 'device'}",
+            session_key=str(body.get("session_key") or ""),
+            intent=str(body.get("intent") or ""),
+            skill=str(body.get("skill") or ""),
+            reason=str(body.get("reason") or ""),
+            user_text=str(body.get("user_text") or ""),
+            reply_text=str(body.get("reply_text") or ""),
+            tool_names=body.get("tool_names") if isinstance(body.get("tool_names"), list) else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@router.get("/assistant/feedback/summary", summary="助手反馈汇总（满意度 + 难例回流）")
+async def assistant_feedback_summary(
+    store_id: int,
+    principal: Annotated[Principal, Depends(require_perm("tenant:read"))],
+    days: int = 7,
+) -> dict:
+    from app.service.feedback_svc import summarize_feedback
+
+    tenant_id = require_tenant_id(principal)
+    return await summarize_feedback(
+        tenant_id=tenant_id, store_id=store_id, days=max(1, min(days, 90))
+    )
+
+
 @router.get("/messages", summary="消息中心")
 async def messages(store_id: int, principal: Annotated[Principal, Depends(require_perm("session:read"))], mtype: str = "all", page: int = 1) -> dict:
     from sqlalchemy import select

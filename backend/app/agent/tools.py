@@ -47,6 +47,12 @@ class ProposeRefundArgs(BaseModel):
     amount: float | None = Field(None, gt=0, description="退款金额，不填为全额退款")
 
 
+class DateArgs(BaseModel):
+    date: str = Field(
+        "", max_length=10, description="日期 YYYY-MM-DD；不填取默认（简报默认昨日，备货默认次日）"
+    )
+
+
 @dataclass
 class ToolContext:
     """工具执行上下文（租户/门店/角色由服务端注入）。"""
@@ -292,6 +298,154 @@ async def _propose_refund(ctx: ToolContext, args: ProposeRefundArgs) -> dict[str
     }
 
 
+# ---- 店主侧经营工具（brief_query / stock_query / ops_query 工具循环） ----
+
+
+async def _get_daily_brief(ctx: ToolContext, args: DateArgs) -> dict[str, Any]:
+    from datetime import date, timedelta
+
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.report import Briefing, DailyMetric
+    from app.tasks.jobs.common import to_float
+
+    try:
+        target = date.fromisoformat(args.date) if args.date else date.today() - timedelta(days=1)
+    except ValueError:
+        return {"error": "invalid_date", "message": "日期格式应为 YYYY-MM-DD"}
+    async with AsyncSessionFactory() as session:
+        metric = await session.scalar(
+            select(DailyMetric).where(
+                DailyMetric.tenant_id == ctx.tenant_id,
+                DailyMetric.store_id == ctx.store_id,
+                DailyMetric.stat_date == target,
+            )
+        )
+        briefing = await session.scalar(
+            select(Briefing).where(
+                Briefing.tenant_id == ctx.tenant_id,
+                Briefing.store_id == ctx.store_id,
+                Briefing.briefing_date == target,
+            )
+        )
+    content = (briefing.content if briefing else {}) or {}
+    if metric is None and briefing is None:
+        return {"date": target.isoformat(), "found": False, "message": "该日暂无经营数据"}
+    metrics = content.get("metrics") or {}
+    revenue = (
+        to_float(metric.revenue) if metric is not None else float(metrics.get("revenue") or 0)
+    )
+    order_count = (
+        metric.order_count if metric is not None else int(metrics.get("order_count") or 0)
+    )
+    bad_reviews = (
+        metric.bad_review_count if metric is not None else int(metrics.get("bad_review_count") or 0)
+    )
+    return {
+        "date": target.isoformat(),
+        "found": True,
+        "revenue": round(revenue, 2),
+        "order_count": order_count,
+        "avg_ticket": round(revenue / order_count, 2) if order_count else 0.0,
+        "bad_review_count": bad_reviews,
+        "top5": content.get("top5") or [],
+        "anomalies": [
+            {"metric": a.get("metric"), "deviation": a.get("deviation")}
+            for a in (content.get("anomalies") or [])
+            if isinstance(a, dict)
+        ],
+        "action_cards": [
+            {"title": c.get("title"), "reason": c.get("reason")}
+            for c in (content.get("action_cards") or [])
+            if isinstance(c, dict)
+        ],
+        "summary": (briefing.content_text or "")[:300] if briefing else "",
+    }
+
+
+async def _get_forecast_suggestions(ctx: ToolContext, args: DateArgs) -> dict[str, Any]:
+    from datetime import date, timedelta
+
+    from sqlalchemy import select
+
+    from app.db.session import AsyncSessionFactory
+    from app.models.report import RestockSuggestion
+
+    try:
+        target = date.fromisoformat(args.date) if args.date else date.today() + timedelta(days=1)
+    except ValueError:
+        return {"error": "invalid_date", "message": "日期格式应为 YYYY-MM-DD"}
+
+    def _stmt(d: date) -> Any:
+        return (
+            select(RestockSuggestion)
+            .where(
+                RestockSuggestion.tenant_id == ctx.tenant_id,
+                RestockSuggestion.store_id == ctx.store_id,
+                RestockSuggestion.suggest_date == d,
+            )
+            .order_by(RestockSuggestion.id)
+        )
+
+    async with AsyncSessionFactory() as session:
+        rows = (await session.execute(_stmt(target))).scalars().all()
+        if not rows and not args.date:
+            latest = (
+                await session.execute(
+                    select(RestockSuggestion)
+                    .where(
+                        RestockSuggestion.tenant_id == ctx.tenant_id,
+                        RestockSuggestion.store_id == ctx.store_id,
+                    )
+                    .order_by(RestockSuggestion.suggest_date.desc())
+                    .limit(1)
+                )
+            ).scalars().first()
+            if latest is not None:
+                target = latest.suggest_date
+                rows = (await session.execute(_stmt(target))).scalars().all()
+    items = [
+        {
+            "item_name": r.item_name,
+            "suggest_qty": float(r.suggested_qty),
+            "confidence": float(r.confidence) if r.confidence is not None else None,
+        }
+        for r in rows
+    ]
+    return {
+        "date": target.isoformat(),
+        "found": bool(items),
+        "items_count": len(items),
+        "total_qty": round(sum(i["suggest_qty"] for i in items), 2),
+        "items": items[:20],
+    }
+
+
+async def _propose_purchase_order(ctx: ToolContext, args: DateArgs) -> dict[str, Any]:
+    from datetime import date
+
+    from app.service.forecast_svc import build_purchase_order_proposal
+
+    try:
+        target = date.fromisoformat(args.date) if args.date else None
+    except ValueError:
+        return {"error": "invalid_date", "message": "日期格式应为 YYYY-MM-DD"}
+    res = await build_purchase_order_proposal(
+        tenant_id=ctx.tenant_id, store_id=ctx.store_id, suggest_date=target
+    )
+    if not res.get("ok"):
+        return {"error": "no_suggestions", "message": res.get("message", "暂无备货建议可转采购单")}
+    proposal = res["proposal"]
+    return {
+        "proposal_id": proposal["id"],
+        "status": "pending_owner_confirm",
+        "suggest_date": res["suggest_date"],
+        "items_count": res["items_count"],
+        "message": f"采购单提案 #{proposal['id']} 已生成，请在提案页确认后执行",
+    }
+
+
 register_tool(
     ToolSpec(
         name="search_knowledge",
@@ -340,6 +494,36 @@ register_tool(
         roles=frozenset({CUSTOMER}),
         kind="proposal",
         handler=_propose_refund,
+    )
+)
+register_tool(
+    ToolSpec(
+        name="get_daily_brief",
+        description="查询门店某日经营简报（营收、订单、客单价、差评、热销、异常与行动卡），默认昨日。仅店主可用。",
+        args_model=DateArgs,
+        roles=frozenset({OWNER}),
+        kind="read",
+        handler=_get_daily_brief,
+    )
+)
+register_tool(
+    ToolSpec(
+        name="get_forecast_suggestions",
+        description="查询门店某日备货建议（品项与建议数量），默认次日、无数据时回退最近一期。仅店主可用。",
+        args_model=DateArgs,
+        roles=frozenset({OWNER}),
+        kind="read",
+        handler=_get_forecast_suggestions,
+    )
+)
+register_tool(
+    ToolSpec(
+        name="propose_purchase_order",
+        description="把门店某日备货建议聚合为采购单提案，交由店长在提案页确认后生成采购单（不会直接下单）。仅店主可用。",
+        args_model=DateArgs,
+        roles=frozenset({OWNER}),
+        kind="proposal",
+        handler=_propose_purchase_order,
     )
 )
 

@@ -37,9 +37,10 @@ logger = get_logger("app.agent.orchestrator")
 # 护栏命中时 AgentReply.guardrail_hit 取值
 _GUARDRAIL_HIT_BLOCKED = "blocked"
 
-# 阶段 1：启用有界工具循环的技能（consult/chitchat→kb_qa，reserve→reservation）；
-# complaint/urge/escalate/ops 保持既有确定性技能路径，逐步灰度。
-TOOL_LOOP_SKILLS = frozenset({"kb_qa", "reservation"})
+# 阶段 1/3：启用有界工具循环的技能（consult/chitchat→kb_qa，reserve→reservation，
+# complain→complaint_handle）；urge/escalate 保持既有确定性技能路径，逐步灰度。
+# 店主侧经营问答（brief_query/stock_query/ops_query）走 owner_assistant 独立入口。
+TOOL_LOOP_SKILLS = frozenset({"kb_qa", "reservation", "complaint_handle"})
 
 
 class Retriever(Protocol):
@@ -427,6 +428,21 @@ async def handle(msg: dict[str, Any], retriever: Retriever | None = None) -> dic
     await append_turn(state_key, "user", text)
     await append_turn(state_key, "assistant", final_text)
     await _persist_reply(msg, draft_text, final_text, guard_out, skill_result, fallback_mode)
+
+    # 7.5 长期记忆（阶段 4）：从顾客消息抽取忌口/偏好等结构化短句（有界、去重、失败不阻断）
+    if customer_hash:
+        try:
+            from app.service.memory_svc import extract_and_remember
+
+            await extract_and_remember(
+                tenant_id=tenant_id,
+                store_id=store_id,
+                scope="customer",
+                subject_key=customer_hash,
+                text=text,
+            )
+        except Exception as e:
+            logger.warning("顾客长期记忆写入失败（不影响主流程）", trace_id=trace_id, error=str(e))
 
     latency_ms = int((time.monotonic() - started) * 1000)
     logger.info(

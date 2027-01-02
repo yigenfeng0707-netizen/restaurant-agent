@@ -1,0 +1,21 @@
+<view class="page">
+  <view class="card">
+    <view class="muted">{{storeName}} · 可问：昨天营收怎么样？明天备货多少？把明天备货转采购单（说「记住：…」可长期记住你的习惯）</view>
+  </view>
+
+  <view class="card" wx:for="{{log}}" wx:key="id">
+    <view class="who">{{item.role === "user" ? "我" : "助手"}}</view>
+    <text class="content" user-select>{{item.text}}</text>
+    <view wx:if="{{item.role === 'assistant' && !item.rating}}" style="margin-top:8px">
+      <button size="mini" data-idx="{{index}}" data-rating="1" bindtap="rate">👍 有用</button>
+      <button size="mini" style="margin-left:8px" data-idx="{{index}}" data-rating="-1" bindtap="rate">👎 没用</button>
+    </view>
+    <view wx:if="{{item.role === 'assistant' && item.rating}}" class="muted" style="margin-top:6px">已反馈{{item.rating === 1 ? " 👍" : " 👎"}}</view>
+  </view>
+  <view wx:if="{{log.length === 0}}" class="card empty">还没有对话，先问一句试试</view>
+
+  <view class="card">
+    <input value="{{text}}" placeholder="输入经营问题" confirm-type="send" bindinput="onInput" bindconfirm="send" />
+    <button class="primary" style="margin-top:10px" bindtap="send" loading="{{sending}}">发送</button>
+  </view>
+</view>

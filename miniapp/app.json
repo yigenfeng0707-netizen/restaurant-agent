@@ -7,7 +7,8 @@
     "pages/brief/index",
     "pages/forecast/index",
     "pages/msg/index",
-    "pages/proposals/index"
+    "pages/proposals/index",
+    "pages/assistant/index"
   ],
   "window": {
     "navigationBarTitleText": "门店助手",
