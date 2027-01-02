@@ -1,0 +1,75 @@
+# 阿里云 ECS 自动部署：CI 通过后发布到 https://restaurant.opcopcos.cn（47.98.35.86），也支持手动触发。
+#
+# 前置 Secrets（仓库 Settings → Secrets and variables → Actions）：
+#   ECS_HOST        服务器公网 IP
+#   ECS_USER        SSH 用户（root）
+#   ECS_SSH_KEY     SSH 私钥全文（对应 ~/.ssh/aliyun_ecs）
+#   ECS_PUBLIC_URL  公网地址（可选，默认 https://restaurant.opcopcos.cn）
+#   ECS_PORT        SSH 端口（可选，默认 22）
+#
+# 未配置 ECS_SSH_KEY 时自动跳过（不报错）；发布动作全部由 deploy/deploy-ecs.sh 完成
+# （备份 DB → 构建 → alembic 迁移 → 切换 → 健康检查，失败自动回滚上一镜像）。
+name: Deploy to Aliyun ECS
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: ecs-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: 检查部署密钥
+        id: guard
+        env:
+          ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
+        run: |
+          if [ -z "$ECS_SSH_KEY" ]; then
+            echo "::notice::未配置 ECS_SSH_KEY，跳过 ECS 部署"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 配置 SSH
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
+          ECS_HOST: ${{ secrets.ECS_HOST }}
+          ECS_PORT: ${{ secrets.ECS_PORT || '22' }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$ECS_SSH_KEY" > ~/.ssh/ecs_deploy
+          chmod 600 ~/.ssh/ecs_deploy
+          ssh-keyscan -p "$ECS_PORT" -H "$ECS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: 一键发布到 ECS
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          ECS_HOST: ${{ secrets.ECS_HOST }}
+          ECS_USER: ${{ secrets.ECS_USER || 'root' }}
+          ECS_PORT: ${{ secrets.ECS_PORT || '22' }}
+          ECS_SSH_KEY: ~/.ssh/ecs_deploy
+          ECS_PUBLIC_URL: ${{ secrets.ECS_PUBLIC_URL || 'https://restaurant.opcopcos.cn' }}
+        run: |
+          SHORT_SHA=$(printf '%s' "${{ github.event.workflow_run.head_sha || github.sha }}" | cut -c1-7)
+          export TAG="prod-$(date +%Y%m%d)-${SHORT_SHA}"
+          bash deploy/deploy-ecs.sh

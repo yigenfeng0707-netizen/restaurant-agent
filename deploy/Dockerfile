@@ -1,8 +1,10 @@
 # ---- 管理后台 SPA 构建（React + Vite + TS，spec 07）----
 FROM node:22-alpine AS admin-builder
+# 构建期可切换 npm 镜像（国内 ECS 用 npmmirror 加速）
+ARG NPM_REGISTRY=https://registry.npmjs.org
 WORKDIR /admin-web
 COPY admin-web/package*.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm config set registry "${NPM_REGISTRY}" && npm ci --no-audit --no-fund
 COPY admin-web/ ./
 RUN npm run build
 
@@ -10,7 +12,9 @@ RUN npm run build
 # ---- 基础镜像 ----
 FROM python:3.12-slim AS builder
 
-ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+# 构建期可切换 PyPI 镜像（国内 ECS 用阿里云镜像加速）
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_INDEX_URL=${PIP_INDEX_URL}
 WORKDIR /build
 
 COPY backend/pyproject.toml ./
