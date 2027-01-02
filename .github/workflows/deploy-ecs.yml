@@ -59,7 +59,10 @@ jobs:
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$ECS_SSH_KEY" > ~/.ssh/ecs_deploy
           chmod 600 ~/.ssh/ecs_deploy
-          ssh-keyscan -p "$ECS_PORT" -H "$ECS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          # ssh-keyscan 偶发网络抖动不阻断发布（deploy-ecs.sh 使用 StrictHostKeyChecking=accept-new 自动记录主机指纹）
+          for i in 1 2 3; do
+            ssh-keyscan -T 10 -p "$ECS_PORT" -H "$ECS_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break || sleep 3
+          done || true
 
       - name: 一键发布到 ECS
         if: steps.guard.outputs.skip != 'true'
