@@ -10,6 +10,8 @@ const NAV = [
   { to: "/cost", label: "成本报表" },
   { to: "/login-analytics", label: "登录行为" },
   { to: "/customer-profile", label: "顾客画像" },
+  { to: "/assistant-feedback", label: "助手反馈" },
+  { to: "/assistant-memories", label: "长期记忆" },
   { to: "/audit", label: "审计日志" },
   { to: "/gray", label: "灰度门店" },
 ];

@@ -753,6 +753,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/assistant/feedback/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 助手反馈汇总（满意度 + 技能/意图拆分 + 点踩难例） */
+        get: operations["assistant_feedback_summary_api_v1_admin_assistant_feedback_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/assistant/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 长期记忆列表（店主备注 / 顾客偏好） */
+        get: operations["assistant_memories_api_v1_admin_assistant_memories_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/assistant/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除一条长期记忆（写审计） */
+        delete: operations["assistant_memory_delete_api_v1_admin_assistant_memories__memory_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/miniapp/auth/login": {
         parameters: {
             query?: never;
@@ -3418,6 +3469,120 @@ export interface operations {
                 "x-access-token"?: string | null;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assistant_feedback_summary_api_v1_admin_assistant_feedback_summary_get: {
+        parameters: {
+            query: {
+                store_id: number;
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assistant_memories_api_v1_admin_assistant_memories_get: {
+        parameters: {
+            query: {
+                store_id: number;
+                scope?: string;
+                subject_key?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assistant_memory_delete_api_v1_admin_assistant_memories__memory_id__delete: {
+        parameters: {
+            query: {
+                store_id: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path: {
+                memory_id: number;
+            };
             cookie?: never;
         };
         requestBody?: never;

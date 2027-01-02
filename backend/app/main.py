@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routers import customer, health, miniapp, ops, pay
 from app.api.routers.admin import analytics as admin_analytics
+from app.api.routers.admin import assistant as admin_assistant
 from app.api.routers.admin import auth as admin_auth
 from app.api.routers.admin import business as admin_business
 from app.api.routers.admin import kb as admin_kb
@@ -117,6 +118,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_privacy.router, prefix=api)
     app.include_router(admin_business.router, prefix=api)
     app.include_router(admin_analytics.router, prefix=api)
+    app.include_router(admin_assistant.router, prefix=api)
     app.include_router(miniapp.router, prefix=api)
     app.include_router(customer.router, prefix=api)
     app.include_router(pay.router, prefix=api)

@@ -125,3 +125,44 @@ export interface CustomerProfile {
     last_order: string;
   }[];
 }
+
+export interface FeedbackGroupStat {
+  key: string;
+  total: number;
+  up: number;
+  down: number;
+  satisfaction_rate: number | null;
+}
+
+export interface FeedbackHardCase {
+  id: number;
+  text: string;
+  reply: string;
+  intent: string;
+  skill: string;
+  reason: string;
+  created_at?: string | null;
+}
+
+export interface FeedbackSummary {
+  days: number;
+  total: number;
+  up: number;
+  down: number;
+  satisfaction_rate: number | null;
+  by_skill: FeedbackGroupStat[];
+  by_intent: FeedbackGroupStat[];
+  hard_cases: FeedbackHardCase[];
+}
+
+export interface MemoryItem {
+  id: number;
+  scope: string;
+  subject_key: string;
+  memory_type: string;
+  content: string;
+  source: string;
+  confidence: number | null;
+  expires_at?: string | null;
+  created_at?: string | null;
+}
