@@ -62,7 +62,7 @@ if [ "$DRY_RUN" = "1" ]; then
   log "1) git archive HEAD | ssh tar -x -C ${ECS_DIR}"
   log "2) 备份 DB → backups/pre_deploy_${TAG}.dump 与 vars-prod.${TAG}.bak"
   log "3) docker build（超时 ${BUILD_TIMEOUT_SEC}s；主源 PIP=${PIP_INDEX_URL} NPM=${NPM_REGISTRY}，失败自动切换备用源 PIP=${PIP_INDEX_URL_FALLBACK} NPM=${NPM_REGISTRY_FALLBACK}）-t restaurant-agent:${TAG} ."
-  log "4) TAG=${TAG} ./ra-compose.sh run --rm --no-deps --entrypoint sh app-web -c 'cd /app && alembic upgrade head'"
+  log "4) TAG=${TAG} ./ra-compose.sh run --rm --no-deps [-e RA_DATABASE_URL=\$RA_MIGRATION_DATABASE_URL] --entrypoint sh app-web -c 'cd /app && alembic upgrade head'（配置迁移专用账号时使用 dba_ddl）"
   log "5) TAG=${TAG} ./ra-compose.sh up -d --no-build --no-deps app-web app-worker"
   log "6) 更新 vars-prod 的 TAG → 健康检查 ${ECS_PUBLIC_URL}/api/v1/health（失败自动回滚）"
   exit 0
@@ -103,9 +103,14 @@ if ! build_once "${PIP_INDEX_URL}" "${NPM_REGISTRY}"; then
 fi
 remote "cd '${ECS_DIR}' && tail -2 ra-build.log"
 
-# 4. 数据库迁移（容器内执行 alembic，事务化 DDL，幂等）
+# 4. 数据库迁移（容器内执行 alembic，事务化 DDL，幂等；优先使用 RA_MIGRATION_DATABASE_URL=dba_ddl）
 log "4/6 执行数据库迁移..."
-remote "cd '${ECS_DIR}' && TAG='${TAG}' ./ra-compose.sh run --rm --no-deps --entrypoint sh app-web -c 'cd /app && alembic upgrade head'"
+remote "cd '${ECS_DIR}' && MIG_URL=\$(sed -n 's/^RA_MIGRATION_DATABASE_URL=//p' vars-prod | tr -d '\r') \
+  && if [ -n \"\$MIG_URL\" ]; then \
+    TAG='${TAG}' ./ra-compose.sh run --rm --no-deps -e RA_DATABASE_URL=\"\$MIG_URL\" --entrypoint sh app-web -c 'cd /app && alembic upgrade head'; \
+  else \
+    TAG='${TAG}' ./ra-compose.sh run --rm --no-deps --entrypoint sh app-web -c 'cd /app && alembic upgrade head'; \
+  fi"
 
 # 5. 切换容器（仅 app-web / app-worker；失败自动回滚上一镜像）
 SWITCHED=0

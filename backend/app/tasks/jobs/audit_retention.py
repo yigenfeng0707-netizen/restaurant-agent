@@ -10,10 +10,13 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.config import get_settings
 from app.core.logging import get_logger
 from app.db.session import AsyncSessionFactory
 from app.models.ai import GuardrailAudit
@@ -24,6 +27,28 @@ logger = get_logger("app.tasks.jobs.audit_retention")
 RETENTION_DAYS = 180
 BATCH_SIZE = 5000
 PARTITIONS_AHEAD = 2  # 预建的未来月份数
+
+
+@asynccontextmanager
+async def _admin_session():
+    """维护任务会话：配置了 RA_MIGRATION_DATABASE_URL 时使用 dba_ddl 连接执行 DDL/清理。
+
+    运行时应用账号 app_rw 对 audit_logs 仅 INSERT/SELECT，无 DELETE 与 DDL 权限；
+    分区维护与保留期清理属于运维任务，需走迁移专用账号（未配置时回落默认会话）。
+    """
+    settings = get_settings()
+    admin_url = settings.migration_database_url
+    if not admin_url or admin_url == settings.database_url:
+        async with AsyncSessionFactory() as session:
+            yield session
+        return
+    engine = create_async_engine(admin_url, pool_pre_ping=True)
+    try:
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with factory() as session:
+            yield session
+    finally:
+        await engine.dispose()
 
 
 async def _batch_delete(session, model, cutoff) -> int:  # type: ignore[no-untyped-def]
@@ -52,7 +77,7 @@ async def _batch_delete(session, model, cutoff) -> int:  # type: ignore[no-untyp
 async def run_audit_retention() -> dict:
     """审计保留期清理主入口。"""
     cutoff = datetime.now(UTC) - timedelta(days=RETENTION_DAYS)
-    async with AsyncSessionFactory() as session:
+    async with _admin_session() as session:
         audit_deleted = await _batch_delete(session, AuditLog, cutoff)
         guardrail_deleted = await _batch_delete(session, GuardrailAudit, cutoff)
         await session.commit()
@@ -85,7 +110,7 @@ def _month_bounds(today: date) -> list[tuple[date, date]]:
 async def ensure_audit_partitions() -> dict:
     """audit_logs 月分区维护：预建当月+未来 2 个月分区（幂等，每月 1 日 00:10）。"""
     created = 0
-    async with AsyncSessionFactory() as session:
+    async with _admin_session() as session:
         for start, end in _month_bounds(datetime.now(UTC).date()):
             name = f"audit_logs_y{start.year}m{start.month:02d}"
             stmt = text(

@@ -33,6 +33,8 @@ class Settings(BaseSettings):
 
     # ---- 数据库 ----
     database_url: str = "postgresql+asyncpg://ra:ra@localhost:5432/restaurant_agent"
+    # 迁移/DDL 专用连接（dba_ddl 账号；未配置时回落 database_url，兼容开发/测试环境）
+    migration_database_url: str = ""
     db_pool_size: int = 10
     db_max_overflow: int = 20
     db_pool_timeout: float = 30.0

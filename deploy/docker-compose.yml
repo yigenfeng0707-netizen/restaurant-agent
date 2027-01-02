@@ -16,6 +16,7 @@ services:
       RA_PORT: 8000
       RA_WEB_WORKERS: ${RA_WEB_WORKERS:-2}
       RA_DATABASE_URL: ${RA_DATABASE_URL:-postgresql+asyncpg://ra:ra@postgres:5432/restaurant_agent}
+      RA_MIGRATION_DATABASE_URL: ${RA_MIGRATION_DATABASE_URL:-}
       RA_REDIS_URL: ${RA_REDIS_URL:-redis://redis:6379/0}
       RA_ZHIPU_API_KEY: ${RA_ZHIPU_API_KEY:-}
       RA_DASHSCOPE_API_KEY: ${RA_DASHSCOPE_API_KEY:-}

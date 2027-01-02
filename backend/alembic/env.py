@@ -25,7 +25,10 @@ from app.db.base import Base  # noqa: E402
 import app.models  # noqa: E402,F401
 
 settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# 迁移使用 dba_ddl 专用连接（运行时应用账号 app_rw 无 DDL 权限）；未配置时回落应用连接
+config.set_main_option(
+    "sqlalchemy.url", settings.migration_database_url or settings.database_url
+)
 target_metadata = Base.metadata
 
 
