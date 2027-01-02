@@ -30,7 +30,7 @@ async def run(ctx: DialogContext, tenant_ctx: TenantContext | None = None) -> Sk
                 {"role": "user", "content": ctx.user_msg},
             ],
             kb_version=ctx.kb_version,
-            max_tokens=256,
+            max_tokens=600,
             temperature=0.0,
         )
         return SkillResult(

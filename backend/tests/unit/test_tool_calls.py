@@ -441,6 +441,112 @@ async def test_tool_loop_proposal_sets_notify_owner(monkeypatch: pytest.MonkeyPa
     assert res.fallback is False
 
 
+async def test_tool_loop_hallucination_guard_falls_back_when_no_proposal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """模型口头声称已提交退款但未调用 propose_refund → 幻觉守卫回落确定性技能。"""
+
+    async def _fake_chat(*a, **kw):  # type: ignore[no-untyped-def]
+        return ChatResponse(
+            content="真不好意思给您添麻烦了！已为您提交退款申请，需店长审核确认后执行。",
+            usage=Usage(total_tokens=10),
+            model="m",
+            provider="p",
+        )
+
+    monkeypatch.setattr(tool_loop, "get_settings", lambda: _fake_settings())
+    monkeypatch.setattr(tool_loop.gateway, "chat", _fake_chat)
+    ctx = DialogContext(
+        tenant_id=1, store_id=1, session_key="s1", user_msg="上错菜了，我要退款", role="customer"
+    )
+    res = await tool_loop.run_tool_loop(ctx)
+    assert res.fallback is True and res.text == "" and res.proposal_ids == []
+
+
+async def test_tool_loop_hallucination_guard_owner_purchase_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """店主侧同样生效：声称已生成采购单但无提案 → 回落。"""
+
+    async def _fake_chat(*a, **kw):  # type: ignore[no-untyped-def]
+        return ChatResponse(
+            content="已为您生成采购单，请在提案页确认后执行。",
+            usage=Usage(total_tokens=10),
+            model="m",
+            provider="p",
+        )
+
+    monkeypatch.setattr(tool_loop, "get_settings", lambda: _fake_settings())
+    monkeypatch.setattr(tool_loop.gateway, "chat", _fake_chat)
+    ctx = DialogContext(
+        tenant_id=1, store_id=1, session_key="s1", user_msg="把备货建议转成采购单", role=OWNER
+    )
+    res = await tool_loop.run_tool_loop(ctx)
+    assert res.fallback is True and res.text == ""
+
+
+async def test_tool_loop_hallucination_guard_allows_backed_proposal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """已调用 propose_refund 生成提案后，同款话术正常放行。"""
+
+    async def _fake_execute(name: str, args: dict, ctx: ToolContext) -> dict:
+        return {"proposal_id": 7, "status": "pending_owner_confirm"}
+
+    script = [
+        ChatResponse(
+            content="",
+            usage=Usage(total_tokens=8),
+            model="m",
+            provider="p",
+            tool_calls=[
+                ToolCall(id="c1", name="propose_refund", arguments='{"reason":"上错菜"}')
+            ],
+        ),
+        ChatResponse(
+            content="已为您提交退款申请，需店长审核确认后执行。",
+            usage=Usage(total_tokens=6),
+            model="m",
+            provider="p",
+        ),
+    ]
+
+    async def _fake_chat(*a, **kw):  # type: ignore[no-untyped-def]
+        return script.pop(0)
+
+    monkeypatch.setattr(tool_loop, "get_settings", lambda: _fake_settings())
+    monkeypatch.setattr(tool_loop, "execute_tool", _fake_execute)
+    monkeypatch.setattr(tool_loop.gateway, "chat", _fake_chat)
+    ctx = DialogContext(
+        tenant_id=1, store_id=1, session_key="s1", user_msg="上错菜了，我要退款", role="customer"
+    )
+    res = await tool_loop.run_tool_loop(ctx)
+    assert res.fallback is False and res.proposal_ids == [7]
+    assert "已为您提交退款申请" in res.text
+
+
+async def test_tool_loop_hallucination_guard_allows_normal_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """正常咨询话术不误伤（无“已提交/已完成”式写操作声明）。"""
+
+    async def _fake_chat(*a, **kw):  # type: ignore[no-untyped-def]
+        return ChatResponse(
+            content="如需退款，请告诉我具体原因，我帮您登记处理。",
+            usage=Usage(total_tokens=8),
+            model="m",
+            provider="p",
+        )
+
+    monkeypatch.setattr(tool_loop, "get_settings", lambda: _fake_settings())
+    monkeypatch.setattr(tool_loop.gateway, "chat", _fake_chat)
+    ctx = DialogContext(
+        tenant_id=1, store_id=1, session_key="s1", user_msg="我想退款", role="customer"
+    )
+    res = await tool_loop.run_tool_loop(ctx)
+    assert res.fallback is False and "如需退款" in res.text
+
+
 async def test_tool_loop_timeout_without_proposal_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
     ticks = iter([0.0, 0.0, 100.0, 100.0])
 

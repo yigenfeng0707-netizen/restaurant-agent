@@ -136,6 +136,8 @@
 - **评测与反馈飞轮**：`backend/evals/cases.yaml` + `scripts/run_eval.py` 离线评测基线（CI 门禁 0.95）；
   `backend/evals/live_cases.yaml` + `scripts/run_live_eval.py` 真实模型抽样评测（生产 Prompt/工具 schema/网关，
   确定性 rubric 打回复质量、工具选择与安全策略，周度/手动工作流 `live-eval.yml`，无 Key 自动跳过）；
+  工具循环带**幻觉守卫**：模型口头声称已提交退款/预订/采购单但未生成提案（`proposal_ids` 为空）时回落确定性技能，
+  网关在推理模型 `max_tokens` 截断为空/残文时加倍预算重试一次；
   `agent_feedbacks` 收集赞踩，`/miniapp/assistant/feedback/summary` 输出满意度与点踩难例回流评测集；
   管理后台 admin-web 提供「助手反馈」与「长期记忆」页面（`/api/v1/admin/assistant/*`，租户隔离 + 写操作审计）：
   难例可导出为待归因 YAML 草稿（人工补齐 `expected_*` 后回流评测集），记忆支持手动新增/编辑/删除。

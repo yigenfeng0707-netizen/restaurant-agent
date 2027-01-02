@@ -550,6 +550,9 @@
   - 推理模型 thinking 耗尽 max_tokens → 空回复/半截 `<tool_call>` 残文：`tool_loop` 单步预算 300→1000，
     LLM 网关在 `finish_reason=max_tokens` 且空回复或 `<tool_call>` 残文时加倍预算重试一次（上限 1200，usage 合并计量），
     单测 `test_llm_gateway.py` 新增 2 例；工具类用例改为多步 ReAct 桩工具循环（贴近生产 tool_loop）
-  - 已知待跟进：LIVE-TOOL-003 偶发模型口头声称“已提交退款申请”但未调用 `propose_refund`（无提案落库），
-    后续可在 tool_loop 加幻觉守卫（声称已执行但无 proposal_ids → 回落确定性技能）或 Prompt 加固
+  - LIVE-TOOL-003 幻觉守卫（2027-01-02）：`tool_loop` 在模型无工具调用且 `proposal_ids` 为空时，
+    检测“已提交/已生成/已退款/已记录”等写操作声明（退款/预订/预约/采购单）→ 视为口头幻觉回落确定性技能
+    （不把无提案支撑的承诺发给顾客）；已调用提案工具生成 proposal_ids 后同款话术正常放行；
+    单测 4 例（顾客退款/店主采购单回落、有提案放行、正常咨询不误伤）
+  - 同步提高技能单步预算（kb_qa/complaint/reservation/brief 256~400 → 600），降低推理模型思考耗尽导致空回复概率
 - ✅ OpenAPI 重导出（93 路径 / 105 操作）+ admin-web/src/api/schema.d.ts 契约类型同步

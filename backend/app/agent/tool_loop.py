@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,6 +29,23 @@ logger = get_logger("app.agent.tool_loop")
 # 提案已生成但步数/预算耗尽时的固定告知（非模型自由发挥，避免重复承诺）
 PROPOSAL_PENDING_REPLY = "已为您记录需求，店长确认后会尽快回复您～"
 OWNER_PROPOSAL_PENDING_REPLY = "已生成采购单提案，请在「提案」页确认后执行。"
+
+# 幻觉守卫：模型口头声称已提交/完成写操作（退款/预订/预约/采购单）但本轮未生成提案时回落
+_WRITE_CLAIM_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"已(为您|帮您|给您)?(提交|发起|申请|生成|创建|办理|登记)[^，。！？\n]{0,12}(退款|预订|预约|采购单)"
+    ),
+    re.compile(
+        r"(退款|预订|预约|采购单)[^，。！？\n]{0,8}已(提交|生成|创建|成功|确认|记录|办理|发起|申请|登记)"
+    ),
+    re.compile(r"已(为您|帮您|给您)?(退款|退款成功|到账|原路退回)"),
+    re.compile(r"(已|已经)成功(退款|预订|预约|下单)"),
+)
+
+
+def _claims_unbacked_write_action(text: str) -> bool:
+    """检测回复是否声称已完成写操作（仅在 proposal_ids 为空时调用，防口头幻觉）。"""
+    return any(pattern.search(text) for pattern in _WRITE_CLAIM_PATTERNS)
 
 
 @dataclass
@@ -153,6 +171,16 @@ async def run_tool_loop(
             text = (resp.content or "").strip()
             if not text:
                 return _proposal_result() if proposal_ids else ToolLoopResult(
+                    usage_tokens=usage, steps=steps, tool_names=tool_names, fallback=True
+                )
+            if not proposal_ids and _claims_unbacked_write_action(text):
+                logger.warning(
+                    "幻觉守卫：模型声称已提交写操作但未生成提案，回落确定性技能",
+                    trace_id=ctx.trace_id,
+                    steps=steps,
+                    tool_names=tool_names,
+                )
+                return ToolLoopResult(
                     usage_tokens=usage, steps=steps, tool_names=tool_names, fallback=True
                 )
             return ToolLoopResult(
