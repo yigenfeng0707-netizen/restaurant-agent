@@ -32,7 +32,11 @@ _LEVEL_MAP = {
 }
 ACTIVE_STATUSES = ("open", "ack")
 SETTINGS_KEY = "global"
-DEFAULT_CHANNELS: dict[str, bool] = {"wecom_enabled": True, "webhook_enabled": True}
+DEFAULT_CHANNELS: dict[str, bool] = {
+    "wecom_enabled": True,
+    "feishu_enabled": True,
+    "webhook_enabled": True,
+}
 THRESHOLD_LIMITS: dict[str, tuple[float, float]] = {
     "satisfaction_min_samples": (1, 1000),
     "satisfaction_min_rate": (0, 1),

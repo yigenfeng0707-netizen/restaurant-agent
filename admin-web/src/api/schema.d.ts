@@ -1788,6 +1788,11 @@ export interface components {
              */
             wecom_enabled?: boolean | null;
             /**
+             * Feishu Enabled
+             * @description 是否启用飞书机器人推送
+             */
+            feishu_enabled?: boolean | null;
+            /**
              * Webhook Enabled
              * @description 是否启用通用 Webhook 推送
              */

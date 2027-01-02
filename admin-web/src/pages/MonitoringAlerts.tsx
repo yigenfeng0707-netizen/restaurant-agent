@@ -335,6 +335,17 @@ export function MonitoringAlerts() {
                 </label>
               </div>
               <div className="shrink">
+                <label htmlFor="al-feishu">
+                  <input
+                    id="al-feishu"
+                    type="checkbox"
+                    checked={chForm.feishu_enabled}
+                    onChange={(e) => setChForm({ ...chForm, feishu_enabled: e.target.checked })}
+                  />{" "}
+                  启用飞书机器人
+                </label>
+              </div>
+              <div className="shrink">
                 <label htmlFor="al-webhook">
                   <input
                     id="al-webhook"
@@ -352,7 +363,8 @@ export function MonitoringAlerts() {
               </div>
               <div className="note">
                 阈值覆盖环境变量默认值；通知地址由服务端环境变量（RA_WECOM_WEBHOOK_URL /
-                RA_ALERT_WEBHOOK_URL / RA_WECOM_MENTION_MOBILES）注入，不入库
+                RA_FEISHU_WEBHOOK_URL / RA_FEISHU_WEBHOOK_SECRET / RA_ALERT_WEBHOOK_URL /
+                RA_WECOM_MENTION_MOBILES）注入，不入库
               </div>
             </div>
             <div className="row" style={{ marginTop: 10 }}>

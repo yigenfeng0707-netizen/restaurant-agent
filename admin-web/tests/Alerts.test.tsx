@@ -60,11 +60,14 @@ const THRESHOLDS = {
 
 const SETTINGS: AlertSettings = {
   thresholds: THRESHOLDS,
-  channels: { wecom_enabled: true, webhook_enabled: true },
+  channels: { wecom_enabled: true, feishu_enabled: true, webhook_enabled: true },
   mute_until: null,
   mute_reason: "",
   muted: false,
-  defaults: { thresholds: THRESHOLDS, channels: { wecom_enabled: true, webhook_enabled: true } },
+  defaults: {
+    thresholds: THRESHOLDS,
+    channels: { wecom_enabled: true, feishu_enabled: true, webhook_enabled: true },
+  },
 };
 
 const STATS: AlertStats = {
@@ -165,7 +168,7 @@ describe("admin-web 监控告警", () => {
       expect(PUT).toHaveBeenCalledWith("/api/v1/admin/alerts/settings", {
         body: {
           thresholds: { ...THRESHOLDS, queue_backlog_threshold: 80 },
-          channels: { wecom_enabled: true, webhook_enabled: false },
+          channels: { wecom_enabled: true, feishu_enabled: true, webhook_enabled: false },
         },
       }),
     );

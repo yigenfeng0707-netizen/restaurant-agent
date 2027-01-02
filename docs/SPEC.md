@@ -144,7 +144,8 @@
   admin-web「监控告警」页支持列表/确认/立即评估（`/api/v1/admin/alerts/*`）。
   管理后台 admin-web 提供「助手反馈」与「长期记忆」页面（`/api/v1/admin/assistant/*`，租户隔离 + 写操作审计）：
   难例可导出为待归因 YAML 草稿（人工补齐 `expected_*` 后回流评测集），记忆支持手动新增/编辑/删除。
-- **告警配置化与运营增强（阶段 5）**：`alert_settings` 持久化阈值覆盖与通知渠道开关；通用 Webhook
+- **告警配置化与运营增强（阶段 5）**：`alert_settings` 持久化阈值覆盖与通知渠道开关；飞书机器人
+  （`RA_FEISHU_WEBHOOK_URL`，可选加签 `RA_FEISHU_WEBHOOK_SECRET`）、通用 Webhook
   （`RA_ALERT_WEBHOOK_URL`）与企业微信 @负责人（`RA_WECOM_MENTION_MOBILES`）渠道；静默/维护窗口
   （期内落库计数不推送，`/api/v1/admin/alerts/mute`）；告警趋势统计（`/api/v1/admin/alerts/stats`）、
   列表类型筛选/分页、admin-web 配置表单/静默/趋势/CSV 导出；`/api/v1/admin/stores` 门店下拉选择。

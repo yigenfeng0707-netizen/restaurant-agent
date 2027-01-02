@@ -15,6 +15,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import hmac
 import time
 from collections import deque
 from collections.abc import Callable
@@ -158,8 +161,11 @@ class Alerter:
         channels = cfg.get("channels") or {}
         wecom_url = self.webhook_url or settings.wecom_webhook_url
         has_wecom = bool(wecom_url and channels.get("wecom_enabled", True))
+        has_feishu = bool(
+            settings.feishu_webhook_url and channels.get("feishu_enabled", True)
+        )
         has_webhook = bool(settings.alert_webhook_url and channels.get("webhook_enabled", True))
-        if not has_wecom and not has_webhook:
+        if not has_wecom and not has_feishu and not has_webhook:
             logger.warning(
                 "告警（未配置可用通知渠道，仅日志）", level=level, title=title, detail=detail
             )
@@ -173,6 +179,11 @@ class Alerter:
         delivered = False
         if has_wecom:
             delivered = await self._send_wecom(wecom_url, level, title, detail) or delivered
+        if has_feishu:
+            delivered = (
+                await self._send_feishu(settings.feishu_webhook_url, level, title, detail)
+                or delivered
+            )
         if has_webhook:
             delivered = await self._send_webhook(level, title, detail) or delivered
         return delivered
@@ -210,6 +221,39 @@ class Alerter:
             return True
         except Exception as exc:
             logger.error("企业微信告警发送失败", title=title, error=str(exc))
+            return False
+
+    async def _send_feishu(self, url: str, level: str, title: str, detail: str) -> bool:
+        """飞书自定义机器人：text 消息；配置加签密钥时携带 timestamp + sign。"""
+        now_text = time.strftime("%Y-%m-%d %H:%M:%S")
+        payload: dict = {
+            "msg_type": "text",
+            "content": {
+                "text": f"【{level}】{title}\n时间：{now_text}\n详情：{detail}"
+            },
+        }
+        secret = settings.feishu_webhook_secret
+        if secret:
+            timestamp = str(int(time.time()))
+            string_to_sign = f"{timestamp}\n{secret}"
+            hmac_code = hmac.new(
+                string_to_sign.encode("utf-8"), digestmod=hashlib.sha256
+            ).digest()
+            payload["timestamp"] = timestamp
+            payload["sign"] = base64.b64encode(hmac_code).decode("utf-8")
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.post(url, json=payload)
+            resp.raise_for_status()
+            body = resp.json()
+            if isinstance(body, dict) and body.get("code", 0) not in (0, None):
+                logger.error(
+                    "飞书告警返回错误", title=title, code=body.get("code"), msg=body.get("msg")
+                )
+                return False
+            return True
+        except Exception as exc:
+            logger.error("飞书告警发送失败", title=title, error=str(exc))
             return False
 
     async def _send_webhook(self, level: str, title: str, detail: str) -> bool:

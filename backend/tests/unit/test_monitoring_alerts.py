@@ -327,7 +327,11 @@ async def test_alert_settings_mute_and_stats_service(tenants) -> None:  # type: 
     cfg = await get_alert_settings()
     assert cfg["muted"] is False
     assert cfg["thresholds"]["queue_backlog_threshold"] == 100
-    assert cfg["channels"] == {"wecom_enabled": True, "webhook_enabled": True}
+    assert cfg["channels"] == {
+        "wecom_enabled": True,
+        "feishu_enabled": True,
+        "webhook_enabled": True,
+    }
 
     # 保存阈值覆盖与渠道开关（只更新传入项）
     saved = await save_alert_settings(
@@ -338,12 +342,20 @@ async def test_alert_settings_mute_and_stats_service(tenants) -> None:  # type: 
     assert saved["thresholds"]["queue_backlog_threshold"] == 50
     assert saved["thresholds"]["satisfaction_min_rate"] == 0.8
     assert saved["thresholds"]["guardrail_block_rate"] == 0.2
-    assert saved["channels"] == {"wecom_enabled": True, "webhook_enabled": False}
+    assert saved["channels"] == {
+        "wecom_enabled": True,
+        "feishu_enabled": True,
+        "webhook_enabled": False,
+    }
     assert saved["updated_by"] == 7
     # 再保存只改渠道，不清空已有阈值
     saved2 = await save_alert_settings(channels={"wecom_enabled": False}, actor_id=7)
     assert saved2["thresholds"]["queue_backlog_threshold"] == 50
-    assert saved2["channels"] == {"wecom_enabled": False, "webhook_enabled": False}
+    assert saved2["channels"] == {
+        "wecom_enabled": False,
+        "feishu_enabled": True,
+        "webhook_enabled": False,
+    }
     for bad in (
         {"thresholds": {"satisfaction_min_rate": 1.5}},
         {"thresholds": {"unknown_key": 1}},
@@ -453,6 +465,69 @@ async def test_alert_mute_skips_push_but_persists(
     )
     assert delivered3 is True
     assert [p["url"] for p in posts] == ["https://hook.example/alert"]
+
+
+async def test_feishu_alert_channel_payload_sign_and_toggle(
+    monkeypatch: pytest.MonkeyPatch, tenants  # type: ignore[no-untyped-def]
+) -> None:
+    import base64
+    import hashlib
+    import hmac
+
+    from app.monitoring import alerts
+    from app.service.alert_svc import save_alert_settings
+
+    posts: list[dict] = []
+
+    class _FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"code": 0, "msg": "success"}
+
+    class _FakeClient:
+        def __init__(self, *a, **kw) -> None:  # type: ignore[no-untyped-def]
+            pass
+
+        async def __aenter__(self):  # type: ignore[no-untyped-def]
+            return self
+
+        async def __aexit__(self, *a):  # type: ignore[no-untyped-def]
+            return False
+
+        async def post(self, url, json=None):  # type: ignore[no-untyped-def]
+            posts.append({"url": url, "json": json})
+            return _FakeResp()
+
+    monkeypatch.setattr(alerts.httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setattr(alerts.settings, "wecom_webhook_url", "")
+    monkeypatch.setattr(alerts.settings, "alert_webhook_url", "")
+    monkeypatch.setattr(alerts.settings, "feishu_webhook_url", "https://open.feishu.cn/open-apis/bot/v2/hook/test")
+    monkeypatch.setattr(alerts.settings, "feishu_webhook_secret", "s3cret")
+
+    delivered = await alerts.emit_alert(
+        "严重", "飞书告警测试", "数据库连接失败", dedup_key="feishu_test", alert_type="feishu_test"
+    )
+    assert delivered is True and len(posts) == 1
+    payload = posts[0]["json"]
+    assert payload["msg_type"] == "text"
+    assert "飞书告警测试" in payload["content"]["text"]
+    assert payload["timestamp"] and payload["sign"]
+    expected = base64.b64encode(
+        hmac.new(
+            f"{payload['timestamp']}\ns3cret".encode(), digestmod=hashlib.sha256
+        ).digest()
+    ).decode()
+    assert payload["sign"] == expected
+
+    # 渠道开关关闭后不再推送飞书
+    await save_alert_settings(channels={"feishu_enabled": False}, actor_id=1)
+    posts.clear()
+    delivered2 = await alerts.emit_alert(
+        "警告", "飞书关闭测试", "详情", dedup_key="feishu_test2", alert_type="feishu_test2"
+    )
+    assert delivered2 is False and posts == []
 
 
 async def test_admin_alert_settings_mute_stats_endpoints(client) -> None:  # type: ignore[no-untyped-def]

@@ -152,8 +152,11 @@ class Settings(BaseSettings):
 
     # ---- 监控告警 ----
     wecom_webhook_url: str = ""   # 企业微信机器人
-    # 通用 Webhook 通知渠道（POST JSON：{level,title,detail,time}；与企微可同时启用）
+    # 通用 Webhook 通知渠道（POST JSON：{level,title,detail,time}；与企微/飞书可同时启用）
     alert_webhook_url: str = ""
+    # 飞书自定义机器人 Webhook（可选加签密钥：启用后 payload 带 timestamp + sign）
+    feishu_webhook_url: str = ""
+    feishu_webhook_secret: str = ""
     # 企业微信 @负责人：逗号分隔手机号（配置后改用 text 消息携带 mentioned_mobile_list）
     wecom_mention_mobiles: str = ""
     metrics_retention_days: int = 90

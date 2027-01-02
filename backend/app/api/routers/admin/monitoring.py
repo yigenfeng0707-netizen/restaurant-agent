@@ -34,6 +34,7 @@ class ThresholdsBody(BaseModel):
 
 class ChannelsBody(BaseModel):
     wecom_enabled: bool | None = Field(None, description="是否启用企业微信机器人推送")
+    feishu_enabled: bool | None = Field(None, description="是否启用飞书机器人推送")
     webhook_enabled: bool | None = Field(None, description="是否启用通用 Webhook 推送")
 
 

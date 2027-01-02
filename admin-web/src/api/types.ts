@@ -224,6 +224,7 @@ export interface AlertThresholds {
 
 export interface AlertChannels {
   wecom_enabled: boolean;
+  feishu_enabled: boolean;
   webhook_enabled: boolean;
 }
 
