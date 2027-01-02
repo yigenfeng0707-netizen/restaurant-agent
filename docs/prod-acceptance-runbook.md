@@ -186,18 +186,18 @@ PROBE_STATE_FILE=/tmp/probe_state RA_WEB_PORT=65530 bash deploy/probe.sh
 
 | 项 | 验收人 | 日期 | 结果 | 证据/备注 |
 |---|---|---|---|---|
-| 1 KMS RAM Role | | | | |
-| 2 密钥轮换 | | | | |
-| 3 PII 扫描 | | | | |
-| 4 日志二次脱敏+告警 | | | | |
-| 5 HTTPS/HSTS/TLS | | | | |
-| 6 TOTP 强制 | | | | |
-| 7 导出水印/链接过期 | | | | |
-| 8 隐私授权留痕 | | | | |
-| 9 DPA 归档 | | | | |
-| 10 静态加密 | | | | |
-| 11 备份挂载 | | | | |
-| 12 季度恢复演练 | | | | |
-| 13 DB 账号矩阵 | | | | |
-| 14 告警通路 | | | | |
-| 15 Registry CVE | | | | |
+| 1 KMS RAM Role | 自动化核查 | 2027-01-02 | 未通过 | ECS 实例无 RAM 角色（metadata `ram/security-credentials` 404）；KMS 0 密钥/无专属实例；`RA_DEV_DATA_KEY_B64` 仍明文存于 `/opt/restaurant-agent/vars-prod` 及备份，待开通 KMS + 绑定 RAM 角色并迁移密钥 |
+| 2 密钥轮换 | 自动化核查 | 2027-01-02 | 未通过 | 依赖第 1 项 KMS 密钥版本；当前为单一静态数据密钥 |
+| 3 PII 扫描 | 自动化核查 | 2027-01-02 | 通过 | ECS 导出 `ra-web`/`ra-worker`/`nginx-app` 各近 8000 行日志，执行 `scripts.pii_scan` 退出码 0（无 11 位手机号明文）；压测后需复扫压测样本 |
+| 4 日志二次脱敏+告警 | 自动化核查 | 2027-01-02 | 未通过 | 阿里云 SLS 未开通；应用层日志扫描无明文（第 3 项），平台侧脱敏规则与告警待开通 SLS 后配置 |
+| 5 HTTPS/HSTS/TLS | 自动化核查 | 2027-01-02 | 通过 | `openssl s_client`：TLS1.3、Verify return code 0；响应头 `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`；HTTP 301 跳转 HTTPS |
+| 6 TOTP 强制 | 自动化核查 | 2027-01-02 | 待办 | 代码未见强制 2FA 策略开关/拦截中间件，需代码补齐并验证未绑定 TOTP 访问 `/api/v1/admin/*` 返回 401/403 |
+| 7 导出水印/链接过期 | 自动化核查 | 2027-01-02 | 未通过 | OSS 仅有两个其他项目 bucket（meetgrow-ai-frontend / oge-p0023-bridge），无 restaurant-agent 专用私有 bucket；当前导出为前端 CSV，无服务端水印与 24h 签名链接 |
+| 8 隐私授权留痕 | 自动化核查 | 2027-01-02 | 待办 | miniapp/admin-web 未见首次隐私授权弹窗与 `POST /api/v1/privacy/consent` 调用，需代码补齐后查库验证 `consent_at`/`phone_consent_at` 与审计 `consent.record` |
+| 9 DPA 归档 | — | — | 待办 | 法务/线下签署 300 家商户 DPA 并归档（非技术项） |
+| 10 静态加密 | 自动化核查 | 2027-01-02 | 未通过 | 无 RDS 实例（生产为 ECS 本机 `ra-postgres` 容器，数据在系统盘）；系统盘加密未确认；现有 OSS bucket 未开启加密；待确认云盘加密/迁移方案 |
+| 11 备份挂载 | 自动化核查 | 2027-01-02 | 通过 | ECS root cron 已配置：每日 02:00 全量 `deploy/ra-backup.sh daily`、每小时增量 `hourly`、02:30 `check`；`/var/backups/restaurant-agent/` 已生成 `ra_2027-01-02.dump` + `.sha256` 与 `hourly/hourly_2027-01-02_18.dump`；修复 WAL 归档目录权限（`chown 999:999 /opt/restaurant-agent/wal_archive`）并设 `archive_timeout=300s`，`pg_stat_archiver` 134 成功/0 失败；`backup_check.sh` 全绿并写入审计 `backup.completed` |
+| 12 季度恢复演练 | 自动化核查 | 2027-01-02 | 通过 | 采集生产计数基线 → 生成 `backups/drill_source.dump` → 隔离库 `ra_restore_drill` 恢复 → `scripts.restore_drill` 四项核验（row_counts/order_amounts/audit_chain/decrypt）全通过，报告归档 `backups/recovery_drill_report_2027-01-02.json`；生产库零改动（当前业务表数据量为 0，金额/解密抽样为空通过，待有真实数据后复演） |
+| 13 DB 账号矩阵 | 自动化核查 | 2027-01-02 | 通过 | 已执行 `deploy/db-accounts.sql` 创建 `app_rw`/`audit_rw`/`dba_ddl`；验证 `app_rw` 对 `audit_logs` 仅 INSERT/SELECT（UPDATE/DELETE/CREATE TABLE 均被拒）、无 public schema CREATE；全部表 owner 迁移 `dba_ddl`；应用 `RA_DATABASE_URL=app_rw`，迁移/分区维护 `RA_MIGRATION_DATABASE_URL=dba_ddl`（alembic 与 `ensure_audit_partitions` 实测成功）；部署脚本已适配迁移专用连接 |
+| 14 告警通路 | 自动化核查 | 2027-01-02 | 待办 | 生产 `vars-prod` 未配置 `RA_WECOM_WEBHOOK_URL` / `RA_ALERT_WEBHOOK_URL` / `RA_WECOM_MENTION_MOBILES`，需提供企业微信机器人 Webhook 后实测消息与拨测失败告警 |
+| 15 Registry CVE | 自动化核查 | 2027-01-02 | 通过 | 在 ECS 用 Trivy 0.58.1（漏洞库镜像 `ghcr.nju.edu.cn/aquasecurity/trivy-db`）扫描生产镜像 `restaurant-agent:prod-20270102-8232f6c`，按 `.trivyignore` 基线 `HIGH/CRITICAL = 0/0`，报告归档 `/opt/restaurant-agent/backups/trivy_report_2027-01-02.txt` |
