@@ -5,6 +5,8 @@ Page({
     storeName: "示例门店",
     items: [],
     hitRate: null,
+    suggestDate: "",
+    creating: false,
     loading: true,
     error: "",
   },
@@ -22,10 +24,32 @@ Page({
       .forecast(storeId)
       .then((res) => {
         const items = (res.items || []).map((it) => Object.assign({ done: false }, it));
-        this.setData({ items: items, hitRate: res.history_hit_rate });
+        this.setData({ items: items, hitRate: res.history_hit_rate, suggestDate: res.date || "" });
       })
       .catch((err) => this.setData({ error: err.message }))
       .then(() => this.setData({ loading: false }));
+  },
+
+  toPurchaseOrder() {
+    const storeId = getApp().globalData.storeId;
+    const count = this.data.items.length;
+    wx.showModal({
+      title: "转采购单提案",
+      content: "将把 " + this.data.suggestDate + " 的 " + count + " 项备货建议生成采购单提案，需在「提案」页确认后生效。是否继续？",
+      confirmText: "生成提案",
+      success: (res) => {
+        if (!res.confirm) return;
+        this.setData({ creating: true });
+        api
+          .createPurchaseOrder(storeId, this.data.suggestDate)
+          .then((r) => {
+            wx.showToast({ title: "已生成提案 #" + r.proposal.id, icon: "none" });
+            setTimeout(() => wx.navigateTo({ url: "/pages/proposals/index" }), 600);
+          })
+          .catch((err) => wx.showToast({ title: err.message, icon: "none" }))
+          .then(() => this.setData({ creating: false }));
+      },
+    });
   },
 
   feedback(e, adopted) {

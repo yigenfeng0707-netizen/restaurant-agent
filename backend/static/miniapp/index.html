@@ -619,40 +619,78 @@ async function pgDash() {
 }
 
 /* ---------- 简报 ---------- */
+const CARD_PRIORITY = {high: ["优先", "bad"], medium: ["建议", ""], low: ["参考", "ok"]};
 async function pgBrief() {
-  $("#body").innerHTML = `<div class="card"><h3>每日简报（06:30 生成）</h3><div id="b-out" class="empty">加载中…</div></div>`;
+  $("#body").innerHTML = `<div class="card"><h3>每日简报（06:30 生成）</h3><div id="b-out" class="empty">加载中…</div><div id="b-msg" class="msg"></div></div>`;
   try {
     const d = await api(`/brief?store_id=${STORE}`);
-    $("#b-out").innerHTML = `<pre style="white-space:pre-wrap;font:13px/1.7 inherit">${esc(typeof d === "string" ? d : d.content || d.text || JSON.stringify(d, null, 2))}</pre>`;
+    const text = d.content_text || (typeof d === "string" ? d : (d.content ? JSON.stringify(d.content, null, 2) : (d.note || "暂无简报")));
+    $("#b-out").innerHTML = `<pre style="white-space:pre-wrap;font:13px/1.7 inherit">${esc(text)}</pre>`;
+    const cards = d.action_cards || [];
+    if (cards.length) {
+      $("#body").insertAdjacentHTML("beforeend", `<div class="card"><h3>行动卡</h3>${cards.map((c, i) => {
+        const [label, cls] = CARD_PRIORITY[c.priority] || ["建议", ""];
+        return `<div class="order">
+          <div>
+            <div class="no">${esc(c.title)} <span class="tag ${cls}">${label}</span></div>
+            <div class="muted">${esc(c.reason || "")}</div>
+          </div>
+          <div class="ops"><button data-card="${i}">${esc(c.action_label || "去处理")}</button></div>
+        </div>`;
+      }).join("")}</div>`);
+      document.querySelectorAll("#body button[data-card]").forEach(b => (b.onclick = () => runCard(cards[Number(b.dataset.card)])));
+    }
   } catch (e) { $("#b-out").textContent = e.message; }
+}
+async function runCard(c) {
+  if (c.type === "restock_purchase") {
+    const date = (c.payload || {}).date || "";
+    try {
+      const r = await api("/forecast/purchase-order", {method: "POST", body: JSON.stringify({store_id: STORE, date})});
+      msg("#b-msg", `已生成采购单提案 #${r.proposal.id}（${r.items_count} 个品项），请到「提案」页确认`, true);
+    } catch (e) { msg("#b-msg", e.message); }
+    return;
+  }
+  nav(c.target === "reviews" ? "reviews" : c.target === "forecast" ? "forecast" : "insights");
 }
 
 /* ---------- 备货 ---------- */
 async function pgForecast() {
-  $("#body").innerHTML = `<div class="card"><h3>次日备货建议（15:00 生成）</h3><div id="f-out" class="empty">加载中…</div></div>
-  <div class="card"><h3>反馈</h3>
-    <label>实际销量（采纳后回填，用于命中率统计）</label>
-    <input id="f-actual" placeholder='如：{"招牌菜":30}'>
-    <div id="f-msg" class="msg"></div>
-    <button id="f-submit" class="ghost" style="margin-top:8px">提交反馈</button></div>`;
-  let suggestion = null;
+  $("#body").innerHTML = `<div class="card"><h3>次日备货建议（15:00 生成）</h3><div id="f-out" class="empty">加载中…</div><div id="f-msg" class="msg"></div></div>`;
   try {
     const d = await api(`/forecast?store_id=${STORE}`);
-    suggestion = d;
-    $("#f-out").innerHTML = `<pre style="white-space:pre-wrap;font:13px/1.7 inherit">${esc(d.suggestion || d.content || JSON.stringify(d, null, 2))}</pre>`;
+    const items = d.items || [];
+    if (!items.length) {
+      $("#f-out").innerHTML = `<div class="muted">${esc(d.note || "暂无备货建议（每日 15:00 生成）")}</div>`;
+      return;
+    }
+    $("#f-out").innerHTML = `<div class="muted">建议日期：${esc(d.date || "")}</div>
+      <table><tr><th>菜品</th><th>建议备货</th><th>置信度</th><th></th></tr>
+      ${items.map(it => `<tr>
+        <td>${esc(it.item_name)}</td>
+        <td>${esc(it.suggest_qty)}${it.suggest_qty_low != null && it.suggest_qty_high != null ? `（${esc(it.suggest_qty_low)}~${esc(it.suggest_qty_high)}）` : ""}</td>
+        <td>${it.confidence != null ? esc(it.confidence) : "-"}</td>
+        <td><button class="ghost" data-fid="${it.id}" style="width:auto;padding:3px 10px;font-size:12px">采纳</button></td>
+      </tr>`).join("")}</table>
+      <button id="f-po" style="margin-top:10px">转采购单提案</button>`;
+    $("#f-out").querySelectorAll("button[data-fid]").forEach(b => (b.onclick = async () => {
+      try {
+        await api("/forecast/feedback", {method: "POST", body: JSON.stringify({forecast_id: Number(b.dataset.fid), adopted: true})});
+        msg("#f-msg", "已采纳该备货建议", true);
+      } catch (e) { msg("#f-msg", e.message); }
+    }));
+    $("#f-po").onclick = async () => {
+      if (!window.confirm(`将把 ${d.date} 的 ${items.length} 项备货建议生成采购单提案，需在「提案」页确认后生效。是否继续？`)) return;
+      try {
+        const r = await api("/forecast/purchase-order", {method: "POST", body: JSON.stringify({store_id: STORE, date: d.date})});
+        msg("#f-msg", `已生成采购单提案 #${r.proposal.id}（${r.items_count} 个品项），请到「提案」页确认`, true);
+      } catch (e) { msg("#f-msg", e.message); }
+    };
   } catch (e) { $("#f-out").textContent = e.message; }
-  $("#f-submit").onclick = async () => {
-    let actual;
-    try { actual = JSON.parse($("#f-actual").value || "{}"); } catch { msg("#f-msg", "JSON 格式不正确"); return; }
-    try {
-      const d = await api("/forecast/feedback", {method: "POST", body: JSON.stringify({store_id: STORE, suggestion, actual})});
-      msg("#f-msg", "反馈已记录" + (d.hit_rate != null ? "，命中率 " + d.hit_rate : ""), true);
-    } catch (e) { msg("#f-msg", e.message); }
-  };
 }
 
 /* ---------- 待确认提案（AI 仅提案，店长确认后执行） ---------- */
-const PROPOSAL_TYPE = {reservation: "预订申请", refund: "退款申请"};
+const PROPOSAL_TYPE = {reservation: "预订申请", refund: "退款申请", purchase_order: "采购单申请"};
 const PROPOSAL_STATUS = {pending: "待确认", approved: "已确认", rejected: "已拒绝", expired: "已过期", failed: "执行失败"};
 
 function proposalLines(p) {
@@ -668,6 +706,14 @@ function proposalLines(p) {
     if (d.order_no) lines.push(`订单号：${esc(d.order_no)}`);
     if (d.reason) lines.push(`原因：${esc(d.reason)}`);
     lines.push(`通道：${d.channel === "mock" ? "演示通道（不发起真实退款）" : esc(d.channel || "-")}`);
+    return lines;
+  }
+  if (p.action_type === "purchase_order") {
+    const items = d.items || [];
+    const totalQty = items.reduce((s, it) => s + Number(it.qty || 0), 0);
+    const lines = [`备货日期：${esc(d.suggest_date || "-")} · ${items.length} 个品项，合计 ${totalQty} 份`];
+    items.slice(0, 6).forEach(it => lines.push(`${esc(it.item_name)} × ${esc(it.qty)}`));
+    if (items.length > 6) lines.push(`… 等共 ${items.length} 项`);
     return lines;
   }
   return [esc(JSON.stringify(d))];

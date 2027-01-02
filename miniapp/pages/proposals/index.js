@@ -1,6 +1,6 @@
 const { api } = require("../../utils/api");
 
-const TYPE_LABEL = { reservation: "预订申请", refund: "退款申请" };
+const TYPE_LABEL = { reservation: "预订申请", refund: "退款申请", purchase_order: "采购单申请" };
 const STATUS_LABEL = {
   pending: "待确认",
   approved: "已确认",
@@ -37,6 +37,16 @@ function describe(p) {
     lines.push(
       "通道：" + (payload.channel === "mock" ? "演示通道（不发起真实退款）" : payload.channel || "-")
     );
+    return lines;
+  }
+  if (p.action_type === "purchase_order") {
+    const items = payload.items || [];
+    const totalQty = items.reduce((s, it) => s + Number(it.qty || 0), 0);
+    const lines = [
+      "备货日期：" + (payload.suggest_date || "-") + " · " + items.length + " 个品项，合计 " + totalQty + " 份",
+    ];
+    items.slice(0, 6).forEach((it) => lines.push(it.item_name + " × " + it.qty));
+    if (items.length > 6) lines.push("… 等共 " + items.length + " 项");
     return lines;
   }
   return [JSON.stringify(payload)];

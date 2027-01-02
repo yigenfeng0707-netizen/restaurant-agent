@@ -4,7 +4,8 @@
 - 组装简报数据并调 `gateway.chat("daily_brief")`（输出【结论】3 条 + 【异常】段）；
 - 异常项 = 与近 7 日均值偏离 > 20%；
 - 写 briefings（UNIQUE 每店每天，UPSERT）；
-- gateway 全链路不可用时降级为纯数据模板。
+- gateway 全链路不可用时降级为纯数据模板；
+- 阶段 2 行动卡：把异常/差评/备货/热销转成结构化可执行卡片（content.action_cards）。
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from app.core.tenant import TenantContext, set_tenant_context
 from app.db.session import AsyncSessionFactory
 from app.forecast.restock import guess_holiday_factor
 from app.llm.gateway.client import AllProvidersDownError, gateway
-from app.models.report import Briefing, DailyMetric
+from app.models.report import Briefing, DailyMetric, RestockSuggestion
 from app.models.trade import Order, OrderItem
 from app.tasks.jobs.common import iter_active_stores, pg_upsert, to_float, validate_date
 
@@ -26,6 +27,8 @@ logger = get_logger("app.tasks.jobs.brief")
 
 SCENE = "daily_brief"
 ANOMALY_THRESHOLD = 0.2
+PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+ANOMALY_KEYS = {"营收": "revenue", "订单量": "orders", "差评数": "bad_reviews"}
 
 
 async def top5_items(tenant_id: int, store_id: int, d: date) -> list[dict]:
@@ -132,6 +135,97 @@ def _build_prompt(
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+async def restock_summary(tenant_id: int, store_id: int, suggest_date: date) -> dict:
+    """某日备货建议汇总（供简报行动卡「备货转采购单」）。"""
+    set_tenant_context(TenantContext(tenant_id=tenant_id, store_id=store_id, role="owner"))
+    async with AsyncSessionFactory() as session:
+        row = await session.execute(
+            select(func.count(), func.coalesce(func.sum(RestockSuggestion.suggested_qty), 0)).where(
+                RestockSuggestion.store_id == store_id,
+                RestockSuggestion.suggest_date == suggest_date,
+                RestockSuggestion.suggested_qty > 0,
+            )
+        )
+        count, qty = row.one()
+        return {
+            "date": suggest_date.isoformat(),
+            "items_count": int(count or 0),
+            "total_qty": float(qty or 0),
+        }
+
+
+def _build_action_cards(
+    metric: DailyMetric, anomalies: list[dict], top5: list[dict], restock: dict
+) -> list[dict]:
+    """把简报数据转成可执行行动卡（结论 → 动作，带优先级与前端跳转目标）。"""
+    cards: list[dict] = []
+    for a in anomalies[:2]:
+        key = ANOMALY_KEYS.get(a["metric"], "metric")
+        down_bad = (a["metric"] in ("营收", "订单量") and a["deviation"] < 0) or (
+            a["metric"] == "差评数" and a["deviation"] > 0
+        )
+        cards.append(
+            {
+                "id": f"anomaly_{key}",
+                "type": "anomaly",
+                "priority": "high" if down_bad else "medium",
+                "title": f"{a['metric']}异常{'下滑' if a['deviation'] < 0 else '上升'}",
+                "reason": (
+                    f"昨日{a['metric']} {a['value']:g}，较近7日均值 {a['baseline']:g} "
+                    f"偏离 {a['deviation']:+.0%}"
+                ),
+                "action_label": "查看看板",
+                "target": "insights",
+                "payload": {"metric": a["metric"], "deviation": a["deviation"]},
+            }
+        )
+    if metric.bad_review_count > 0:
+        cards.append(
+            {
+                "id": "review_reply",
+                "type": "review_reply",
+                "priority": "high" if metric.bad_review_count >= 3 else "medium",
+                "title": "处理昨日差评",
+                "reason": f"昨日新增差评 {metric.bad_review_count} 条，建议尽快回复",
+                "action_label": "去回复差评",
+                "target": "reviews",
+                "payload": {"bad_review_count": metric.bad_review_count},
+            }
+        )
+    if restock.get("items_count", 0) > 0:
+        cards.append(
+            {
+                "id": "restock_purchase",
+                "type": "restock_purchase",
+                "priority": "medium",
+                "title": "今日备货转采购单",
+                "reason": (
+                    f"今日 {restock['items_count']} 个菜品有备货建议，"
+                    f"合计 {restock['total_qty']:g} 份"
+                ),
+                "action_label": "生成采购单提案",
+                "target": "forecast",
+                "payload": {"date": restock["date"], "items_count": restock["items_count"]},
+            }
+        )
+    if top5:
+        top = top5[0]
+        cards.append(
+            {
+                "id": "top_dish",
+                "type": "top_dish",
+                "priority": "low",
+                "title": f"热销第一：{top['name']}",
+                "reason": f"昨日售出 {top['qty']} 份",
+                "action_label": "查看备货建议",
+                "target": "forecast",
+                "payload": {"item_name": top["name"], "qty": top["qty"]},
+            }
+        )
+    cards.sort(key=lambda c: PRIORITY_ORDER.get(c["priority"], 9))
+    return cards[:4]
+
+
 async def run_briefing(date_str: str | None = None) -> dict:
     """每日经营简报主入口：rows_affected = 产出简报的门店数。"""
     yesterday = validate_date(date_str, date.today() - timedelta(days=1))
@@ -148,6 +242,7 @@ async def run_briefing(date_str: str | None = None) -> dict:
             top5 = await top5_items(tenant.id, store.id, yesterday)
             baseline = await _baseline(tenant.id, store.id, yesterday)
             anomalies = _anomalies(metric, baseline)
+            restock = await restock_summary(tenant.id, store.id, yesterday + timedelta(days=1))
             base_revenue = baseline["revenue"]
             wow_pct = (
                 ((to_float(metric.revenue) - base_revenue) / base_revenue * 100) if base_revenue > 0 else 0.0
@@ -167,6 +262,7 @@ async def run_briefing(date_str: str | None = None) -> dict:
                 },
                 "top5": top5,
                 "anomalies": anomalies,
+                "action_cards": _build_action_cards(metric, anomalies, top5, restock),
                 "wow_pct": round(wow_pct, 2),
             }
 

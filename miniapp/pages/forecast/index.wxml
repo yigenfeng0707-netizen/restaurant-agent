@@ -25,5 +25,10 @@
     <view class="muted" wx:else>已反馈</view>
   </view>
 
+  <view wx:if="{{items.length > 0}}" class="card">
+    <view class="muted">把当日备货建议聚合为采购单提案，店长确认后生成采购单</view>
+    <button class="primary" style="margin-top:10px" bindtap="toPurchaseOrder" loading="{{creating}}">转采购单提案</button>
+  </view>
+
   <button class="ghost" bindtap="reload" loading="{{loading}}">刷新</button>
 </view>

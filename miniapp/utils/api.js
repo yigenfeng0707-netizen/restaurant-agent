@@ -58,6 +58,12 @@ const api = {
       data: { forecast_id: forecastId, adopted: adopted, actual_qty: actualQty },
     });
   },
+  createPurchaseOrder: function (storeId, date) {
+    return request("/api/v1/miniapp/forecast/purchase-order", {
+      method: "POST",
+      data: { store_id: storeId, date: date || "" },
+    });
+  },
   messages: function (storeId, page) {
     return request("/api/v1/miniapp/messages?store_id=" + storeId + "&page=" + (page || 1));
   },

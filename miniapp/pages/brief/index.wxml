@@ -12,5 +12,17 @@
     <view wx:if="{{error}}" class="msg">{{error}}</view>
   </view>
 
+  <view class="card" wx:if="{{cards.length > 0}}">
+    <view class="card-title">行动卡</view>
+    <view class="action" wx:for="{{cards}}" wx:key="id">
+      <view class="row">
+        <view class="name">{{item.title}}</view>
+        <view class="tag {{item.priorityClass}}">{{item.priorityLabel}}</view>
+      </view>
+      <view class="muted">{{item.reason}}</view>
+      <button class="ghost mini" data-i="{{index}}" bindtap="onCard">{{item.action_label}}</button>
+    </view>
+  </view>
+
   <button class="ghost" bindtap="reload" loading="{{loading}}">刷新</button>
 </view>

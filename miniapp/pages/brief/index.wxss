@@ -5,3 +5,32 @@
   font-size: 14px;
   line-height: 1.75;
 }
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.action {
+  padding: 10px 0;
+  border-top: 1px solid #f0f1f5;
+}
+
+.action:first-of-type {
+  border-top: none;
+}
+
+.mini {
+  margin-top: 8px;
+  height: 32px;
+  line-height: 32px;
+  font-size: 13px;
+  padding: 0 14px;
+}

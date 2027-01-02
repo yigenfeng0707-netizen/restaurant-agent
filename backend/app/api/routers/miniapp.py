@@ -359,8 +359,9 @@ async def brief(store_id: int, principal: Annotated[Principal, Depends(require_p
             ).scalar_one_or_none()
     if b is None:
         return {"store_id": store_id, "date": briefing_date.isoformat(), "note": "简报每日 06:30 生成"}
-    return {"store_id": store_id, "date": b.briefing_date.isoformat(), "content": b.content,
-            "content_text": b.content_text}
+    content = b.content or {}
+    return {"store_id": store_id, "date": b.briefing_date.isoformat(), "content": content,
+            "content_text": b.content_text, "action_cards": content.get("action_cards") or []}
 
 
 @router.get("/forecast", summary="次日备货建议（15:00 生成）")
@@ -425,6 +426,30 @@ async def forecast_feedback(body: dict, principal: Annotated[Principal, Depends(
         )
         await session.commit()
     return {"ok": True}
+
+
+@router.post("/forecast/purchase-order", summary="备货转采购单提案（店长确认后生成采购单）")
+async def create_purchase_order(
+    body: dict,
+    principal: Annotated[Principal, Depends(require_perm("forecast:write"))],
+) -> dict:
+    from app.service.forecast_svc import build_purchase_order_proposal
+
+    tenant_id = require_tenant_id(principal)
+    store_id = body.get("store_id")
+    if store_id is None:
+        raise HTTPException(400, "缺少 store_id")
+    raw_date = body.get("date")
+    try:
+        suggest_date = date.fromisoformat(str(raw_date)) if raw_date else None
+    except ValueError:
+        raise HTTPException(400, "date 格式应为 YYYY-MM-DD") from None
+    result = await build_purchase_order_proposal(
+        tenant_id=tenant_id, store_id=int(store_id), suggest_date=suggest_date
+    )
+    if not result.get("ok"):
+        raise HTTPException(400, str(result.get("message") or "暂无备货建议可转采购单"))
+    return result
 
 
 @router.get("/messages", summary="消息中心")

@@ -25,7 +25,7 @@ from app.service.audit_svc import write_audit
 
 logger = get_logger("app.service.proposal")
 
-ALLOWED_TYPES = frozenset({"reservation", "refund"})
+ALLOWED_TYPES = frozenset({"reservation", "refund", "purchase_order"})
 
 
 def _to_dict(p: ActionProposal) -> dict[str, Any]:
@@ -176,6 +176,65 @@ async def _execute_refund(proposal: ActionProposal) -> dict[str, Any]:
     return {"status": "failed", "reason": f"unsupported_channel:{channel}"}
 
 
+async def _execute_purchase_order(proposal: ActionProposal) -> dict[str, Any]:
+    """采购单执行器：校验品项快照 → 生成采购单号 → 回标对应备货建议为已采纳。"""
+    payload = proposal.payload or {}
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        return {"status": "failed", "reason": "empty_items"}
+    normalized: list[dict[str, Any]] = []
+    suggestion_ids: list[int] = []
+    for it in items:
+        if not isinstance(it, dict):
+            return {"status": "failed", "reason": "invalid_items"}
+        name = str(it.get("item_name") or "").strip()
+        try:
+            qty = float(it.get("qty"))
+        except (TypeError, ValueError):
+            return {"status": "failed", "reason": "invalid_items"}
+        if not name or qty <= 0:
+            return {"status": "failed", "reason": "invalid_items"}
+        normalized.append({"item_name": name, "qty": round(qty, 2)})
+        sid = it.get("suggestion_id")
+        if isinstance(sid, int):
+            suggestion_ids.append(sid)
+
+    suggest_date = str(payload.get("suggest_date") or "")
+    po_no = f"PO-{proposal.store_id}-{suggest_date.replace('-', '') or 'NA'}-{proposal.id}"
+    adopted = 0
+    if suggestion_ids:
+        from sqlalchemy import update
+
+        from app.models.report import RestockSuggestion
+
+        with without_tenant_filter():
+            async with AsyncSessionFactory() as session:
+                res = await session.execute(
+                    update(RestockSuggestion)
+                    .where(
+                        RestockSuggestion.id.in_(suggestion_ids),
+                        RestockSuggestion.tenant_id == proposal.tenant_id,
+                        RestockSuggestion.store_id == proposal.store_id,
+                    )
+                    .values(adopted=True)
+                )
+                await session.commit()
+                adopted = int(res.rowcount or 0)
+
+    total_qty = round(sum(i["qty"] for i in normalized), 2)
+    return {
+        "status": "approved",
+        "type": "purchase_order",
+        "po_no": po_no,
+        "suggest_date": suggest_date,
+        "items": normalized,
+        "items_count": len(normalized),
+        "total_qty": total_qty,
+        "adopted_suggestions": adopted,
+        "summary": f"采购单 {po_no} 已生成：{len(normalized)} 个品项，合计 {total_qty:g} 份",
+    }
+
+
 async def _execute(proposal: ActionProposal) -> dict[str, Any]:
     if proposal.action_type == "reservation":
         payload = proposal.payload or {}
@@ -188,6 +247,8 @@ async def _execute(proposal: ActionProposal) -> dict[str, Any]:
         }
     if proposal.action_type == "refund":
         return await _execute_refund(proposal)
+    if proposal.action_type == "purchase_order":
+        return await _execute_purchase_order(proposal)
     return {"status": "failed", "reason": "unknown_action_type"}
 
 

@@ -670,3 +670,80 @@ async def test_miniapp_proposal_endpoints_require_confirm(client, tenants) -> No
         "/api/v1/miniapp/proposals", params={"store_id": s1, "status": "all"}
     )
     assert any(x["id"] == p["id"] and x["status"] == "approved" for x in all_items.json()["items"])
+
+
+# ---------- 6. 阶段 2：备货转采购单提案 ----------
+
+
+async def test_proposal_purchase_order_executes_and_adopts_suggestions(db_session, tenants) -> None:  # type: ignore[no-untyped-def]
+    from datetime import date, timedelta
+
+    from app.models.report import RestockSuggestion
+    from app.service.proposal_svc import create_proposal, decide_proposal
+    from sqlalchemy import select
+
+    t1, s1 = tenants["t1"].id, tenants["s1"].id
+    target = date.today() + timedelta(days=1)
+    rows = [
+        RestockSuggestion(
+            tenant_id=t1, store_id=s1, suggest_date=target, item_name=name,
+            suggested_qty=qty, expected_sales=qty,
+        )
+        for name, qty in (("酸菜鱼", 12.0), ("招牌牛肉面", 8.0))
+    ]
+    db_session.add_all(rows)
+    await db_session.commit()
+
+    payload = {
+        "suggest_date": target.isoformat(),
+        "items": [
+            {"suggestion_id": r.id, "item_name": r.item_name, "qty": float(r.suggested_qty)}
+            for r in rows
+        ],
+        "source": "forecast",
+    }
+    p = await create_proposal(
+        tenant_id=t1, store_id=s1, action_type="purchase_order", payload=payload
+    )
+    assert p["status"] == "pending"
+    # 同参数 10 分钟内幂等复用
+    p2 = await create_proposal(
+        tenant_id=t1, store_id=s1, action_type="purchase_order", payload=payload
+    )
+    assert p2["id"] == p["id"]
+
+    no_confirm = await decide_proposal(p["id"], tenant_id=t1, store_id=s1, approve=True, actor_id=1)
+    assert no_confirm["ok"] is False and no_confirm["error"] == "confirm_required"
+
+    ok = await decide_proposal(
+        p["id"], tenant_id=t1, store_id=s1, approve=True, actor_id=1, confirm=True
+    )
+    assert ok["ok"] is True and ok["proposal"]["status"] == "approved"
+    result = ok["proposal"]["result"]
+    assert result["type"] == "purchase_order"
+    assert result["po_no"] == f"PO-{s1}-{target.strftime('%Y%m%d')}-{p['id']}"
+    assert result["items_count"] == 2 and result["total_qty"] == 20.0
+    assert result["adopted_suggestions"] == 2
+
+    refreshed = (
+        await db_session.execute(
+            select(RestockSuggestion).where(RestockSuggestion.id.in_([r.id for r in rows]))
+        )
+    ).scalars().all()
+    for r in refreshed:
+        await db_session.refresh(r)
+        assert r.adopted is True
+
+
+async def test_proposal_purchase_order_rejects_empty_items(db_session, tenants) -> None:  # type: ignore[no-untyped-def]
+    from app.service.proposal_svc import create_proposal, decide_proposal
+
+    t1, s1 = tenants["t1"].id, tenants["s1"].id
+    p = await create_proposal(
+        tenant_id=t1, store_id=s1, action_type="purchase_order", payload={"items": []}
+    )
+    res = await decide_proposal(
+        p["id"], tenant_id=t1, store_id=s1, approve=True, actor_id=1, confirm=True
+    )
+    assert res["ok"] is True and res["proposal"]["status"] == "failed"
+    assert res["proposal"]["result"]["reason"] == "empty_items"
