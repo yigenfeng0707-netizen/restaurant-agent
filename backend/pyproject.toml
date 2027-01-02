@@ -26,7 +26,7 @@ dependencies = [
     "pyotp>=2.9,<2.10",       # 管理后台双因素 TOTP
     "segno>=1.6,<2",          # 管理后台 2FA 绑定二维码（PNG data URI）
     # 结构化日志
-    "structlog>=25.1,<26",
+    "structlog>=25.1,<27",
     # 工具
     "python-multipart>=0.0.12",  # 表单/文件上传
 ]
