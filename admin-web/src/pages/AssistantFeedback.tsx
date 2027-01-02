@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { client, unwrap } from "../api/client";
-import type { FeedbackSummary } from "../api/types";
+import type { FeedbackSummary, HardCaseExport } from "../api/types";
 import { Kpi } from "../components/Charts";
+import { Modal } from "../components/Modal";
 import { Table } from "../components/Table";
 import { useAsync } from "../hooks/useAsync";
 
@@ -17,9 +18,18 @@ function pct(v: number | null): string {
   return v == null ? "—" : `${Math.round(v * 100)}%`;
 }
 
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 export function AssistantFeedback() {
   const [storeId, setStoreId] = useState("1");
   const [days, setDays] = useState("7");
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportErr, setExportErr] = useState("");
+  const [exportYaml, setExportYaml] = useState("");
+
   const data = useAsync(
     () =>
       unwrap<FeedbackSummary>(
@@ -29,6 +39,25 @@ export function AssistantFeedback() {
       ),
     [storeId, days],
   );
+
+  async function openExport() {
+    setExportOpen(true);
+    setExporting(true);
+    setExportErr("");
+    setExportYaml("");
+    try {
+      const res = await unwrap<HardCaseExport>(
+        client.GET("/api/v1/admin/assistant/feedback/hard-cases/export", {
+          params: { query: { store_id: Number(storeId) || 1, days: Number(days) || 7 } },
+        }),
+      );
+      setExportYaml(res.yaml);
+    } catch (e) {
+      setExportErr(errText(e));
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const d = data.data;
 
@@ -57,8 +86,14 @@ export function AssistantFeedback() {
           <div className="shrink">
             <button onClick={() => data.reload()}>刷新</button>
           </div>
+          <div className="shrink">
+            <button className="ghost" onClick={() => void openExport()}>
+              导出难例 YAML
+            </button>
+          </div>
           <div className="note">
-            来源：小程序「助手」回复的 👍/👎；点踩难例可人工归因后补入 backend/evals/cases.yaml
+            来源：小程序「助手」回复的 👍/👎；点踩难例可导出为 YAML 草稿，人工归因后并入
+            backend/evals/cases.yaml
           </div>
         </div>
       </div>
@@ -139,6 +174,35 @@ export function AssistantFeedback() {
           </div>
         </>
       )}
+
+      <Modal open={exportOpen} title="点踩难例 YAML 草稿" onClose={() => setExportOpen(false)}>
+        <div className="note">
+          人工补齐 expected_intent / expected_skill 后，合并到 backend/evals/cases.yaml 并运行
+          python -m scripts.run_eval 验证。
+        </div>
+        {exporting && <div className="empty">生成中…</div>}
+        {exportErr && <div className="msg err">{exportErr}</div>}
+        {!exporting && !exportErr && (
+          <pre
+            style={{
+              whiteSpace: "pre-wrap",
+              fontSize: 12,
+              maxHeight: 360,
+              overflow: "auto",
+              background: "#f7f7f9",
+              padding: 10,
+              borderRadius: 6,
+            }}
+          >
+            {exportYaml}
+          </pre>
+        )}
+        <div className="modal-actions">
+          <button className="ghost" onClick={() => setExportOpen(false)}>
+            关闭
+          </button>
+        </div>
+      </Modal>
     </>
   );
 }

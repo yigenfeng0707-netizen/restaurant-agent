@@ -166,3 +166,9 @@ export interface MemoryItem {
   expires_at?: string | null;
   created_at?: string | null;
 }
+
+export interface HardCaseExport {
+  days: number;
+  count: number;
+  yaml: string;
+}

@@ -25,6 +25,7 @@ from app.models.ai import AgentMemory
 logger = get_logger("app.service.memory")
 
 MAX_CONTENT_LEN = 60
+ALLOWED_MEMORY_TYPES = ("preference", "fact", "note")
 MAX_PER_SUBJECT = 20
 MAX_EXTRACT_PER_TURN = 3
 DEFAULT_TTL_DAYS = 90
@@ -229,7 +230,11 @@ async def load_memories(
                             AgentMemory.subject_key == subject_key,
                             (AgentMemory.expires_at.is_(None)) | (AgentMemory.expires_at > now),
                         )
-                        .order_by(AgentMemory.updated_at.desc(), AgentMemory.id.desc())
+                        .order_by(
+                            AgentMemory.confidence.desc().nullslast(),
+                            AgentMemory.updated_at.desc(),
+                            AgentMemory.id.desc(),
+                        )
                         .limit(limit)
                     )
                 ).scalars().all()
@@ -293,7 +298,71 @@ async def forget_memory(*, tenant_id: int, store_id: int, memory_id: int) -> boo
             return bool(result.rowcount)
 
 
+async def update_memory(
+    *,
+    tenant_id: int,
+    store_id: int,
+    memory_id: int,
+    content: str | None = None,
+    memory_type: str | None = None,
+) -> dict[str, Any]:
+    """编辑一条记忆（内容/类型，管理后台手动纠错）；返回 {ok, id?, reason?}。"""
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            row = (
+                await session.execute(
+                    select(AgentMemory).where(
+                        AgentMemory.tenant_id == tenant_id,
+                        AgentMemory.store_id == store_id,
+                        AgentMemory.id == memory_id,
+                    )
+                )
+            ).scalars().first()
+            if row is None:
+                return {"ok": False, "reason": "not_found"}
+            new_type = row.memory_type
+            if memory_type is not None:
+                if memory_type not in ALLOWED_MEMORY_TYPES:
+                    return {"ok": False, "reason": "invalid_type"}
+                new_type = memory_type
+            new_content = row.content
+            new_hash = row.content_hash
+            if content is not None:
+                clean = _sanitize(content)
+                if not clean:
+                    return {"ok": False, "reason": "rejected"}
+                if clean != row.content:
+                    dup = (
+                        await session.execute(
+                            select(AgentMemory.id).where(
+                                AgentMemory.tenant_id == tenant_id,
+                                AgentMemory.store_id == store_id,
+                                AgentMemory.scope == row.scope,
+                                AgentMemory.subject_key == row.subject_key,
+                                AgentMemory.content_hash == _content_hash(clean),
+                                AgentMemory.id != memory_id,
+                            )
+                        )
+                    ).first()
+                    if dup is not None:
+                        return {"ok": False, "reason": "duplicate"}
+                new_content = clean
+                new_hash = _content_hash(clean)
+            row.content = new_content
+            row.content_hash = new_hash
+            row.memory_type = new_type
+            row.updated_at = datetime.now(UTC)
+            await session.commit()
+            return {
+                "ok": True,
+                "id": memory_id,
+                "content": new_content,
+                "memory_type": new_type,
+            }
+
+
 __all__ = [
+    "ALLOWED_MEMORY_TYPES",
     "DEFAULT_LOAD_LIMIT",
     "DEFAULT_TTL_DAYS",
     "MAX_CONTENT_LEN",
@@ -305,4 +374,5 @@ __all__ = [
     "list_memories",
     "load_memories",
     "remember",
+    "update_memory",
 ]

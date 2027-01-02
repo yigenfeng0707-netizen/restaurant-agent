@@ -135,4 +135,5 @@
   90 天过期、可按 id 删除），经 Prompt 的【长期记忆】块注入工具循环。
 - **评测与反馈飞轮**：`backend/evals/cases.yaml` + `scripts/run_eval.py` 离线评测基线（CI 门禁 0.95）；
   `agent_feedbacks` 收集赞踩，`/miniapp/assistant/feedback/summary` 输出满意度与点踩难例回流评测集；
-  管理后台 admin-web 提供「助手反馈」与「长期记忆」页面（`/api/v1/admin/assistant/*`，租户隔离 + 删除写审计）。
+  管理后台 admin-web 提供「助手反馈」与「长期记忆」页面（`/api/v1/admin/assistant/*`，租户隔离 + 写操作审计）：
+  难例可导出为待归因 YAML 草稿（人工补齐 `expected_*` 后回流评测集），记忆支持手动新增/编辑/删除。

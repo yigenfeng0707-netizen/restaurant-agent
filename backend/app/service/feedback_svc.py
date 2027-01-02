@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -143,4 +144,53 @@ async def summarize_feedback(
     }
 
 
-__all__ = ["ALLOWED_REASONS", "record_feedback", "summarize_feedback"]
+def _yaml_quote(value: str) -> str:
+    """YAML 双引号字符串（复用 JSON 转义，保证任意文本可被 yaml.safe_load 解析）。"""
+    return json.dumps(value or "", ensure_ascii=False)
+
+
+def build_hard_cases_yaml(
+    hard_cases: list[dict[str, Any]], *, store_id: int, days: int
+) -> str:
+    """把点踩难例渲染为待归因 YAML 草稿（人工补齐 expected_* 后并入 evals/cases.yaml）。"""
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    lines = [
+        f"# 助手反馈难例待归因清单（门店 {store_id}，近 {days} 天，导出于 {today}）",
+        "# 用法：人工确认每条难例的 expected_intent / expected_skill 后，",
+        "#       合并到 backend/evals/cases.yaml 的 cases 列表并运行 python -m scripts.run_eval。",
+    ]
+    if not hard_cases:
+        lines.append("cases: []")
+        return "\n".join(lines) + "\n"
+    lines.append("cases:")
+    for c in hard_cases:
+        lines.append(f"  - id: FEEDBACK-{c['id']}")
+        lines.append("    type: intent")
+        lines.append(f"    text: {_yaml_quote(str(c.get('text') or ''))}")
+        lines.append('    expected_intent: ""   # TODO 人工填写')
+        lines.append('    expected_skill: ""    # TODO 人工填写')
+        notes = (
+            f"原因={c.get('reason') or 'other'}；记录意图={c.get('intent') or '-'}；"
+            f"记录技能={c.get('skill') or '-'}；助手原回复={c.get('reply') or '-'}"
+        )
+        lines.append(f"    notes: {_yaml_quote(notes)}")
+    return "\n".join(lines) + "\n"
+
+
+async def export_hard_cases(
+    *, tenant_id: int, store_id: int, days: int = 7
+) -> dict[str, Any]:
+    """导出近 N 天点踩难例为 YAML 草稿（待人工归因后回流评测集）。"""
+    summary = await summarize_feedback(tenant_id=tenant_id, store_id=store_id, days=days)
+    hard_cases = summary["hard_cases"]
+    yaml_text = build_hard_cases_yaml(hard_cases, store_id=store_id, days=days)
+    return {"days": days, "count": len(hard_cases), "yaml": yaml_text}
+
+
+__all__ = [
+    "ALLOWED_REASONS",
+    "build_hard_cases_yaml",
+    "export_hard_cases",
+    "record_feedback",
+    "summarize_feedback",
+]

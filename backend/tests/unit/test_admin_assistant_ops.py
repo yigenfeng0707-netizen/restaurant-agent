@@ -82,6 +82,109 @@ async def test_admin_feedback_summary_and_memories(client, db_session, tenants) 
         ).scalars().first()
     assert row is not None and row.resource_id == memory_id
 
+    # 难例 YAML 导出（待归因草稿可被 yaml.safe_load 解析）
+    export = await client.get(
+        "/api/v1/admin/assistant/feedback/hard-cases/export",
+        params={"store_id": s1, "days": 7},
+    )
+    assert export.status_code == 200
+    payload = export.json()
+    assert payload["count"] == 1 and "FEEDBACK-" in payload["yaml"]
+    import yaml
+
+    parsed = yaml.safe_load(payload["yaml"])
+    assert parsed["cases"][0]["text"] == "差评几条"
+    assert parsed["cases"][0]["expected_intent"] == ""
+
+    # 手动新增记忆（source=manual、长期有效）
+    created = await client.post(
+        "/api/v1/admin/assistant/memories",
+        json={
+            "store_id": s1,
+            "scope": "owner",
+            "subject_key": "owner:7",
+            "content": "周三会员日打 8 折",
+            "memory_type": "note",
+        },
+    )
+    assert created.status_code == 201
+    new_id = created.json()["id"]
+    listed2 = await client.get(
+        "/api/v1/admin/assistant/memories",
+        params={"store_id": s1, "scope": "owner", "subject_key": "owner:7"},
+    )
+    item2 = listed2.json()["items"][0]
+    assert item2["content"] == "周三会员日打 8 折" and item2["source"] == "manual"
+    assert item2["confidence"] == 1.0 and item2["expires_at"] is None
+
+    # 重复新增 → 409；敏感内容 → 400
+    dup = await client.post(
+        "/api/v1/admin/assistant/memories",
+        json={
+            "store_id": s1,
+            "scope": "owner",
+            "subject_key": "owner:7",
+            "content": "周三会员日打 8 折",
+        },
+    )
+    assert dup.status_code == 409
+    sensitive = await client.post(
+        "/api/v1/admin/assistant/memories",
+        json={
+            "store_id": s1,
+            "scope": "owner",
+            "subject_key": "owner:7",
+            "content": "老板银行卡密码 123456",
+        },
+    )
+    assert sensitive.status_code == 400
+
+    # 编辑记忆：改内容 + 类型；改到与已有内容重复 → 409
+    updated = await client.patch(
+        f"/api/v1/admin/assistant/memories/{new_id}",
+        json={"store_id": s1, "content": "周四会员日打 8 折", "memory_type": "preference"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["content"] == "周四会员日打 8 折"
+    assert updated.json()["memory_type"] == "preference"
+    other = await client.post(
+        "/api/v1/admin/assistant/memories",
+        json={
+            "store_id": s1,
+            "scope": "owner",
+            "subject_key": "owner:7",
+            "content": "节假日加收 10% 服务费",
+        },
+    )
+    assert other.status_code == 201
+    to_dup = await client.patch(
+        f"/api/v1/admin/assistant/memories/{new_id}",
+        json={"store_id": s1, "content": "节假日加收 10% 服务费"},
+    )
+    assert to_dup.status_code == 409
+    missing = await client.patch(
+        "/api/v1/admin/assistant/memories/999999",
+        json={"store_id": s1, "content": "任意"},
+    )
+    assert missing.status_code == 404
+    noop = await client.patch(
+        f"/api/v1/admin/assistant/memories/{new_id}",
+        json={"store_id": s1},
+    )
+    assert noop.status_code == 400
+
+    with without_tenant_filter():
+        actions = (
+            await db_session.execute(
+                select(AuditLog.action).where(
+                    AuditLog.action.in_(
+                        ("assistant.memory_add", "assistant.memory_update")
+                    )
+                )
+            )
+        ).scalars().all()
+    assert "assistant.memory_add" in actions and "assistant.memory_update" in actions
+
 
 async def test_admin_assistant_requires_tenant_perm(db_session, tenants) -> None:  # type: ignore[no-untyped-def]
     from app.core.security import create_access_token, hash_password
@@ -124,8 +227,22 @@ async def test_admin_assistant_requires_tenant_perm(db_session, tenants) -> None
             )
             r2 = await c.get("/api/v1/admin/assistant/memories", params={"store_id": s1})
             r3 = await c.delete("/api/v1/admin/assistant/memories/1", params={"store_id": s1})
+            r4 = await c.post(
+                "/api/v1/admin/assistant/memories",
+                json={"store_id": s1, "scope": "owner", "subject_key": "owner:1", "content": "测试"},
+            )
+            r5 = await c.patch(
+                "/api/v1/admin/assistant/memories/1",
+                json={"store_id": s1, "content": "测试"},
+            )
+            r6 = await c.get(
+                "/api/v1/admin/assistant/feedback/hard-cases/export", params={"store_id": s1}
+            )
             assert r1.status_code == 403
             assert r2.status_code == 403
             assert r3.status_code == 403
+            assert r4.status_code == 403
+            assert r5.status_code == 403
+            assert r6.status_code == 403
     finally:
         app.dependency_overrides.clear()

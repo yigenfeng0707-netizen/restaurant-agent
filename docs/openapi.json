@@ -3491,6 +3491,94 @@
         }
       }
     },
+    "/api/v1/admin/assistant/feedback/hard-cases/export": {
+      "get": {
+        "tags": [
+          "admin-assistant"
+        ],
+        "summary": "导出点踩难例 YAML 草稿（待归因回流评测集）",
+        "operationId": "assistant_feedback_export_api_v1_admin_assistant_feedback_hard_cases_export_get",
+        "parameters": [
+          {
+            "name": "store_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Store Id"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 90,
+              "minimum": 1,
+              "default": 7,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Assistant Feedback Export Api V1 Admin Assistant Feedback Hard Cases Export Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/assistant/memories": {
       "get": {
         "tags": [
@@ -3603,9 +3691,168 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "admin-assistant"
+        ],
+        "summary": "手动新增一条长期记忆（写审计）",
+        "operationId": "assistant_memory_create_api_v1_admin_assistant_memories_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCreateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Assistant Memory Create Api V1 Admin Assistant Memories Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/admin/assistant/memories/{memory_id}": {
+      "patch": {
+        "tags": [
+          "admin-assistant"
+        ],
+        "summary": "编辑一条长期记忆（写审计）",
+        "operationId": "assistant_memory_update_api_v1_admin_assistant_memories__memory_id__patch",
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Memory Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryUpdateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Assistant Memory Update Api V1 Admin Assistant Memories  Memory Id  Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "admin-assistant"
@@ -7411,6 +7658,107 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "MemoryCreateBody": {
+        "properties": {
+          "store_id": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Store Id",
+            "description": "门店 ID"
+          },
+          "scope": {
+            "type": "string",
+            "pattern": "^(owner|customer)$",
+            "title": "Scope",
+            "description": "作用域：owner/customer",
+            "default": "owner"
+          },
+          "subject_key": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Subject Key",
+            "description": "主体标识，如 owner:7"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Content",
+            "description": "记忆内容（≤60 字）"
+          },
+          "memory_type": {
+            "type": "string",
+            "pattern": "^(preference|fact|note)$",
+            "title": "Memory Type",
+            "description": "类型",
+            "default": "note"
+          },
+          "ttl_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3650.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttl Days",
+            "description": "有效天数，不填为长期"
+          }
+        },
+        "type": "object",
+        "required": [
+          "store_id",
+          "subject_key",
+          "content"
+        ],
+        "title": "MemoryCreateBody"
+      },
+      "MemoryUpdateBody": {
+        "properties": {
+          "store_id": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Store Id",
+            "description": "门店 ID"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content",
+            "description": "新内容"
+          },
+          "memory_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(preference|fact|note)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Type",
+            "description": "新类型"
+          }
+        },
+        "type": "object",
+        "required": [
+          "store_id"
+        ],
+        "title": "MemoryUpdateBody"
       },
       "PrivacyRequestIn": {
         "properties": {

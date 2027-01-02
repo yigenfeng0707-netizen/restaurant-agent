@@ -770,6 +770,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/assistant/feedback/hard-cases/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 导出点踩难例 YAML 草稿（待归因回流评测集） */
+        get: operations["assistant_feedback_export_api_v1_admin_assistant_feedback_hard_cases_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/assistant/memories": {
         parameters: {
             query?: never;
@@ -780,7 +797,8 @@ export interface paths {
         /** 长期记忆列表（店主备注 / 顾客偏好） */
         get: operations["assistant_memories_api_v1_admin_assistant_memories_get"];
         put?: never;
-        post?: never;
+        /** 手动新增一条长期记忆（写审计） */
+        post: operations["assistant_memory_create_api_v1_admin_assistant_memories_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -801,7 +819,8 @@ export interface paths {
         delete: operations["assistant_memory_delete_api_v1_admin_assistant_memories__memory_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** 编辑一条长期记忆（写审计） */
+        patch: operations["assistant_memory_update_api_v1_admin_assistant_memories__memory_id__patch"];
         trace?: never;
     };
     "/api/v1/miniapp/auth/login": {
@@ -1660,6 +1679,59 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** MemoryCreateBody */
+        MemoryCreateBody: {
+            /**
+             * Store Id
+             * @description 门店 ID
+             */
+            store_id: number;
+            /**
+             * Scope
+             * @description 作用域：owner/customer
+             * @default owner
+             */
+            scope: string;
+            /**
+             * Subject Key
+             * @description 主体标识，如 owner:7
+             */
+            subject_key: string;
+            /**
+             * Content
+             * @description 记忆内容（≤60 字）
+             */
+            content: string;
+            /**
+             * Memory Type
+             * @description 类型
+             * @default note
+             */
+            memory_type: string;
+            /**
+             * Ttl Days
+             * @description 有效天数，不填为长期
+             */
+            ttl_days?: number | null;
+        };
+        /** MemoryUpdateBody */
+        MemoryUpdateBody: {
+            /**
+             * Store Id
+             * @description 门店 ID
+             */
+            store_id: number;
+            /**
+             * Content
+             * @description 新内容
+             */
+            content?: string | null;
+            /**
+             * Memory Type
+             * @description 新类型
+             */
+            memory_type?: string | null;
         };
         /** PrivacyRequestIn */
         PrivacyRequestIn: {
@@ -3532,6 +3604,43 @@ export interface operations {
             };
         };
     };
+    assistant_feedback_export_api_v1_admin_assistant_feedback_hard_cases_export_get: {
+        parameters: {
+            query: {
+                store_id: number;
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     assistant_memories_api_v1_admin_assistant_memories_get: {
         parameters: {
             query: {
@@ -3571,6 +3680,44 @@ export interface operations {
             };
         };
     };
+    assistant_memory_create_api_v1_admin_assistant_memories_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryCreateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     assistant_memory_delete_api_v1_admin_assistant_memories__memory_id__delete: {
         parameters: {
             query: {
@@ -3586,6 +3733,46 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assistant_memory_update_api_v1_admin_assistant_memories__memory_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path: {
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryUpdateBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

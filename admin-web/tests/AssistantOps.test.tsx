@@ -7,12 +7,14 @@ import { AssistantFeedback } from "../src/pages/AssistantFeedback";
 import { AssistantMemories } from "../src/pages/AssistantMemories";
 
 vi.mock("../src/api/client", () => ({
-  client: { GET: vi.fn(), DELETE: vi.fn() },
+  client: { GET: vi.fn(), DELETE: vi.fn(), POST: vi.fn(), PATCH: vi.fn() },
   unwrap: vi.fn(async (p: Promise<{ data: unknown }>) => (await p).data),
 }));
 
 const GET = vi.mocked(client.GET);
 const DELETE = vi.mocked(client.DELETE);
+const POST = vi.mocked(client.POST);
+const PATCH = vi.mocked(client.PATCH);
 
 const SUMMARY: FeedbackSummary = {
   days: 7,
@@ -78,6 +80,21 @@ describe("admin-web 助手反馈与长期记忆", () => {
     });
   });
 
+  it("反馈汇总：导出难例 YAML 草稿弹窗", async () => {
+    GET.mockResolvedValueOnce({ data: SUMMARY } as never).mockResolvedValueOnce({
+      data: { days: 7, count: 1, yaml: "cases:\n  - id: FEEDBACK-9\n    type: intent" },
+    } as never);
+    const user = userEvent.setup();
+    render(<AssistantFeedback />);
+    await screen.findByText("差评几条");
+    await user.click(screen.getByRole("button", { name: "导出难例 YAML" }));
+    expect(await screen.findByText(/FEEDBACK-9/)).toBeInTheDocument();
+    expect(GET).toHaveBeenLastCalledWith(
+      "/api/v1/admin/assistant/feedback/hard-cases/export",
+      { params: { query: { store_id: 1, days: 7 } } },
+    );
+  });
+
   it("长期记忆：列表渲染 + 确认删除后刷新", async () => {
     GET.mockResolvedValue({ data: { items: MEMORIES, total: 2 } } as never);
     DELETE.mockResolvedValue({ data: { ok: true } } as never);
@@ -105,5 +122,52 @@ describe("admin-web 助手反馈与长期记忆", () => {
     await screen.findByText("周末不营业");
     await user.click(screen.getAllByRole("button", { name: "删除" })[0]);
     expect(DELETE).not.toHaveBeenCalled();
+  });
+
+  it("长期记忆：手动新增记忆并刷新列表", async () => {
+    GET.mockResolvedValue({ data: { items: MEMORIES, total: 2 } } as never);
+    POST.mockResolvedValue({ data: { ok: true, id: 99 } } as never);
+    const user = userEvent.setup();
+    render(<AssistantMemories />);
+    await screen.findByText("周末不营业");
+    await user.click(screen.getByRole("button", { name: "新增记忆" }));
+    await user.type(screen.getByLabelText("主体标识"), "owner:7");
+    await user.type(screen.getByLabelText(/^内容/), "周三会员日打 8 折");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(POST).toHaveBeenCalledWith("/api/v1/admin/assistant/memories", {
+        body: {
+          store_id: 1,
+          scope: "owner",
+          subject_key: "owner:7",
+          content: "周三会员日打 8 折",
+          memory_type: "note",
+        },
+      }),
+    );
+    expect(await screen.findByText("已新增记忆，并写入审计日志")).toBeInTheDocument();
+    await waitFor(() => expect(GET).toHaveBeenCalledTimes(2));
+  });
+
+  it("长期记忆：编辑内容并写回", async () => {
+    GET.mockResolvedValue({ data: { items: MEMORIES, total: 2 } } as never);
+    PATCH.mockResolvedValue({
+      data: { ok: true, id: 11, content: "周末正常营业", memory_type: "note" },
+    } as never);
+    const user = userEvent.setup();
+    render(<AssistantMemories />);
+    await screen.findByText("周末不营业");
+    await user.click(screen.getAllByRole("button", { name: "编辑" })[0]);
+    const contentBox = screen.getByLabelText(/^内容/);
+    await user.clear(contentBox);
+    await user.type(contentBox, "周末正常营业");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(PATCH).toHaveBeenCalledWith("/api/v1/admin/assistant/memories/{memory_id}", {
+        params: { path: { memory_id: 11 } },
+        body: { store_id: 1, content: "周末正常营业", memory_type: "note" },
+      }),
+    );
+    expect(await screen.findByText("已更新记忆 #11，并写入审计日志")).toBeInTheDocument();
   });
 });

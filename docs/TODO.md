@@ -534,7 +534,8 @@
 - ✅ 评测集 `backend/evals/cases.yaml`（26 条：意图 13 / 路由 9 / 工具白名单 2 / Prompt 契约 2）+
   离线跑分 `scripts/run_eval.py`（不调真实模型、CI 可跑，分数线 0.95），已接入 CI unit-test 作业
 - ✅ 测试 tests/unit/test_memory_eval_feedback.py（9 例）；全量 pytest + 护栏回归 + ruff + 评测 26/26 全绿
-- ✅ admin-web 管理后台接入：新增「助手反馈」页（满意度 KPI + 技能/意图拆分 + 点踩难例）与
-  「长期记忆」页（按门店/作用域/主体筛选 + 确认删除并写审计）；后端 `/api/v1/admin/assistant/*`
-  （tenant:read 查询 / tenant:write 删除，租户隔离）；前端 3 例测试
-- ✅ OpenAPI 重导出（92 路径 / 102 操作）+ admin-web/src/api/schema.d.ts 契约类型同步
+- ✅ admin-web 管理后台接入：新增「助手反馈」页（满意度 KPI + 技能/意图拆分 + 点踩难例 +
+  **难例导出 YAML 草稿**）与「长期记忆」页（按门店/作用域/主体筛选 + **手动新增/编辑** + 确认删除并写审计）；
+  后端 `/api/v1/admin/assistant/*`（tenant:read 查询 / tenant:write 写操作，租户隔离）；前端 6 例测试
+- ✅ 反馈飞轮：难例导出为待归因 YAML（人工补齐 expected_* 后并入 evals/cases.yaml）；记忆读取按置信度优先排序
+- ✅ OpenAPI 重导出（93 路径 / 105 操作）+ admin-web/src/api/schema.d.ts 契约类型同步
