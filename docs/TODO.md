@@ -538,4 +538,12 @@
   **难例导出 YAML 草稿**）与「长期记忆」页（按门店/作用域/主体筛选 + **手动新增/编辑** + 确认删除并写审计）；
   后端 `/api/v1/admin/assistant/*`（tenant:read 查询 / tenant:write 写操作，租户隔离）；前端 6 例测试
 - ✅ 反馈飞轮：难例导出为待归因 YAML（人工补齐 expected_* 后并入 evals/cases.yaml）；记忆读取按置信度优先排序
+- ✅ 真实模型抽样评测（2027-01-02）：
+  - `backend/evals/live_cases.yaml` 16 条（reply 5 / tool_choice 8 / policy 3），覆盖知识库有据/无据不编、
+    食品安全、注入隔离、顾客与店主工具选择、不越权承诺与不泄漏提示词；
+  - `backend/scripts/run_live_eval.py`：走生产 Prompt + 生产工具 schema + LLM 网关（no_cache），
+    支持 `--sample/--seed` 确定性抽样、`--dry-run`、JSON 报告；无真实 Key 或 Mock 模式自动跳过（退出码 0）；
+  - `.github/workflows/live-eval.yml`：每周一 + 手动触发，Secrets `RA_SCNET_API_KEY/BASE_URL/MODEL`，
+    报告上传 artifact 并写入 Step Summary，低于 0.85 标红；
+  - 单测 `tests/unit/test_live_eval.py`（6 例：数据集校验/三类 rubric/抽样确定性/异常隔离/跳过与 dry-run）
 - ✅ OpenAPI 重导出（93 路径 / 105 操作）+ admin-web/src/api/schema.d.ts 契约类型同步

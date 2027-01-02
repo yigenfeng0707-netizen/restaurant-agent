@@ -1,0 +1,100 @@
+# 真实模型抽样评测：生产 Prompt + 生产工具 schema + 真实模型（SCNet），按确定性 rubric 打分。
+# 触发：每周一 02:00 UTC（北京时间 10:00）自动抽样；也支持 Actions 页面手动触发（可指定抽样条数/种子）。
+# 前置 Secrets：RA_SCNET_API_KEY（必填）；RA_SCNET_BASE_URL / RA_SCNET_MODEL（可选，默认取代码内置）。
+# 未配置密钥时自动跳过；低于分数线（--min-score 0.85）任务标红并上传报告 artifact。
+# 常规 CI 的确定性门禁仍由 CI 工作流中的 scripts.run_eval 承担，本工作流不阻塞普通提交。
+name: Live Model Eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: "抽样条数（0=全部 16 条）"
+        required: false
+        default: "12"
+      seed:
+        description: "抽样随机种子（留空=使用 run_number 轮换）"
+        required: false
+        default: ""
+  schedule:
+    - cron: "0 2 * * 1"
+
+concurrency:
+  group: live-eval
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  live-eval:
+    runs-on: ubuntu-latest
+    env:
+      RA_ENV: test
+      RA_ENABLE_MOCK_LLM: "false"
+      RA_SCNET_API_KEY: ${{ secrets.RA_SCNET_API_KEY }}
+      RA_SCNET_BASE_URL: ${{ secrets.RA_SCNET_BASE_URL || 'https://api.scnet.cn/api/llm/anthropic/v1/messages' }}
+      RA_SCNET_MODEL: ${{ secrets.RA_SCNET_MODEL || 'GLM-5.3-Flash-Event' }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 检查真实模型密钥
+        id: guard
+        run: |
+          if [ -z "$RA_SCNET_API_KEY" ]; then
+            echo "::notice::未配置 RA_SCNET_API_KEY，跳过真实模型抽样评测"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 安装依赖
+        if: steps.guard.outputs.skip != 'true'
+        working-directory: backend
+        run: pip install -e ".[dev]"
+
+      - name: 真实模型抽样评测
+        id: eval
+        if: steps.guard.outputs.skip != 'true'
+        working-directory: backend
+        env:
+          SAMPLE: ${{ github.event.inputs.sample || '12' }}
+          SEED: ${{ github.event.inputs.seed || github.run_number }}
+        run: |
+          echo "抽样条数=${SAMPLE}，种子=${SEED}"
+          python -m scripts.run_live_eval --sample "$SAMPLE" --seed "$SEED" --min-score 0.85 --out live-eval-report.json
+
+      - name: 输出评测摘要
+        if: always() && steps.guard.outputs.skip != 'true'
+        working-directory: backend
+        run: |
+          if [ ! -f live-eval-report.json ]; then
+            echo "### 真实模型抽样评测：未生成报告（执行异常）" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          r = json.load(open("live-eval-report.json", encoding="utf-8"))
+          print("### 真实模型抽样评测报告")
+          print(f"- 时间：{r['generated_at']}；模型：{', '.join(r['models']) or '未知'}")
+          print(f"- 结果：**{r['passed']}/{r['total']} 通过，得分 {r['score']:.2%}**（抽样 {r['sample'] or '全部'}，seed={r['seed']}，平均耗时 {r['avg_latency_ms']}ms）")
+          for t, s in r["by_type"].items():
+              print(f"- {t}: {s['passed']}/{s['total']} ({s['score']:.0%})")
+          if r["failures"]:
+              print("")
+              print("| 用例 | 类型 | 失败原因 | 回复预览 |")
+              print("|---|---|---|---|")
+              for f in r["failures"]:
+                  preview = f["content_preview"].replace("|", "\\|").replace("\n", " ")[:60]
+                  detail = json.dumps(f["detail"], ensure_ascii=False).replace("|", "\\|")[:120]
+                  print(f"| {f['id']} | {f['type']} | {detail} | {preview} |")
+          PY
+
+      - name: 上传评测报告
+        if: always() && steps.guard.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-eval-report
+          path: backend/live-eval-report.json
+          if-no-files-found: ignore
