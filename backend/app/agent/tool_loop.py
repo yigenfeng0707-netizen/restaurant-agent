@@ -139,7 +139,9 @@ async def run_tool_loop(
             store_id=ctx.store_id,
             messages=messages,
             kb_version=ctx.kb_version,
-            max_tokens=300,
+            # 推理模型含 thinking 块：300/600 可能被思考耗尽或截断成 <tool_call> 残文
+            # （真实模型抽样评测发现），提高到 1000 让思考与工具调用完整生成
+            max_tokens=1000,
             temperature=0.0,
             no_cache=True,
             tools=schemas,

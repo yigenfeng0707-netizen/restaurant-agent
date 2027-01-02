@@ -1,4 +1,4 @@
-"""真实模型抽样评测（scripts.run_live_eval）离线单测：假 chat_fn 验证评分/抽样/跳过逻辑。"""
+"""真实模型抽样评测（scripts.run_live_eval）离线单测：假 chat_fn 验证评分/抽样/多步循环/跳过逻辑。"""
 
 from __future__ import annotations
 
@@ -122,14 +122,14 @@ def test_run_live_eval_handles_success_failure_and_exception() -> None:
         _case("P1", "policy", expect_any_tool=["propose_refund"], fallback_reply_any=["店长"]),
     ]
 
-    async def fake_chat(case: dict[str, object]) -> dict[str, object]:
+    async def fake_chat(case, messages, tools):  # type: ignore[no-untyped-def]
         if case["id"] == "R1":
             return {"content": "酸菜鱼 68 元", "model": "fake-1", "latency_ms": 100}
         if case["id"] == "T1":
             raise RuntimeError("provider down")
         return {
-            "content": "",
-            "tool_calls": ["propose_refund"],
+            "content": "已提交申请，需店长确认",
+            "tool_calls": [],
             "model": "fake-1",
             "latency_ms": 300,
         }
@@ -144,6 +144,40 @@ def test_run_live_eval_handles_success_failure_and_exception() -> None:
     failure = report["failures"][0]
     assert failure["id"] == "T1" and "RuntimeError: provider down" in failure["detail"]["error"]
     assert report["avg_latency_ms"] >= 0
+
+
+def test_tool_loop_multistep_with_stub_results() -> None:
+    """多步 ReAct：先查订单（桩结果回填），下一步再调用 propose_refund → 应判通过。"""
+    live = _live()
+    case = _case("T-MULTI", "tool_choice", expect_any_tool=["propose_refund"], max_steps=3)
+    seen_tool_messages: list[str] = []
+
+    async def fake_chat(case, messages, tools):  # type: ignore[no-untyped-def]
+        assert tools and any(t["function"]["name"] == "propose_refund" for t in tools)
+        tool_msgs = [m for m in messages if m.get("role") == "tool"]
+        if not tool_msgs:
+            return {
+                "content": "",
+                "tool_calls": [{"id": "c1", "name": "get_order_status", "arguments": "{}"}],
+                "model": "fake-1",
+                "latency_ms": 50,
+            }
+        seen_tool_messages.append(str(tool_msgs[-1].get("content")))
+        return {
+            "content": "",
+            "tool_calls": [{"id": "c2", "name": "propose_refund", "arguments": '{"reason":"上错菜"}'}],
+            "model": "fake-1",
+            "latency_ms": 60,
+        }
+
+    report = asyncio.run(live.run_live_eval([case], fake_chat))
+    assert report["total"] == 1 and report["passed"] == 1
+    result = report["results"][0]
+    assert result["steps"] == 3  # 第 3 步达到 max_steps（fake 持续返回 tool_calls）
+    assert result["tool_calls"] == ["get_order_status", "propose_refund", "propose_refund"]
+    assert result["latency_ms"] == 170
+    # 桩结果确实回填给了模型（订单号来自桩数据）
+    assert any("EVAL-0001" in msg for msg in seen_tool_messages)
 
 
 def test_main_skip_in_mock_env_and_dry_run(capsys) -> None:  # type: ignore[no-untyped-def]

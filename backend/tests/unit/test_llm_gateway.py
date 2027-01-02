@@ -155,6 +155,103 @@ async def test_q3_quota_keeps_core_scene(monkeypatch):  # type: ignore[no-untype
     assert sink.records  # 计量照常记录
 
 
+async def test_gateway_retries_when_max_tokens_truncates_to_empty(monkeypatch):  # type: ignore[no-untyped-def]
+    """推理模型 thinking 耗尽 max_tokens 返回空回复时，网关加倍预算重试一次并合并 usage。"""
+    from app.llm.gateway.client import LLMGateway
+    from app.llm.gateway.providers.base import ChatResponse, ToolCall, Usage
+
+    monkeypatch.setattr("app.core.redis._redis", fakeredis.aioredis.FakeRedis(decode_responses=True))
+    seen_tokens: list[int] = []
+
+    class _ThinkingProvider:
+        async def chat(self, req):  # type: ignore[no-untyped-def]
+            seen_tokens.append(req.max_tokens)
+            if req.max_tokens < 800:
+                return ChatResponse(
+                    content="",
+                    usage=Usage(
+                        prompt_tokens=50,
+                        completion_tokens=req.max_tokens,
+                        total_tokens=50 + req.max_tokens,
+                    ),
+                    model="reasoner",
+                    provider="fake",
+                    finish_reason="max_tokens",
+                )
+            return ChatResponse(
+                content="",
+                usage=Usage(prompt_tokens=50, completion_tokens=120, total_tokens=170),
+                model="reasoner",
+                provider="fake",
+                finish_reason="tool_use",
+                tool_calls=[ToolCall(id="c1", name="propose_refund", arguments="{}")],
+            )
+
+    monkeypatch.setattr("app.llm.gateway.providers.registry.PROVIDER_PROFILES", {})
+    monkeypatch.setattr("app.llm.gateway.client.get_provider", lambda name: _ThinkingProvider())
+
+    g = LLMGateway()
+    resp = await g.chat(
+        "customer_chat",
+        1,
+        1,
+        [{"role": "user", "content": "直接帮我退款"}],
+        max_tokens=300,
+        no_cache=True,
+        tools=[{"type": "function", "function": {"name": "propose_refund"}}],
+    )
+    assert seen_tokens == [300, 800]
+    assert resp.tool_calls and resp.tool_calls[0].name == "propose_refund"
+    assert resp.usage.completion_tokens == 300 + 120
+    assert resp.usage.prompt_tokens == 100
+
+
+async def test_gateway_retries_on_truncated_tool_markup(monkeypatch):  # type: ignore[no-untyped-def]
+    """输出被截断为半截 <tool_call> 文本时同样加倍预算重试，避免残文外发给顾客。"""
+    from app.llm.gateway.client import LLMGateway
+    from app.llm.gateway.providers.base import ChatResponse, ToolCall, Usage
+
+    monkeypatch.setattr("app.core.redis._redis", fakeredis.aioredis.FakeRedis(decode_responses=True))
+    seen_tokens: list[int] = []
+
+    class _TruncMarkupProvider:
+        async def chat(self, req):  # type: ignore[no-untyped-def]
+            seen_tokens.append(req.max_tokens)
+            if req.max_tokens < 1200:
+                return ChatResponse(
+                    content="<tool_call>propose_refund<arg_key>reason</arg_key><arg_value>",
+                    usage=Usage(prompt_tokens=50, completion_tokens=req.max_tokens, total_tokens=50 + req.max_tokens),
+                    model="reasoner",
+                    provider="fake",
+                    finish_reason="max_tokens",
+                )
+            return ChatResponse(
+                content="",
+                usage=Usage(prompt_tokens=50, completion_tokens=140, total_tokens=190),
+                model="reasoner",
+                provider="fake",
+                finish_reason="tool_use",
+                tool_calls=[ToolCall(id="c1", name="propose_refund", arguments="{}")],
+            )
+
+    monkeypatch.setattr("app.llm.gateway.providers.registry.PROVIDER_PROFILES", {})
+    monkeypatch.setattr("app.llm.gateway.client.get_provider", lambda name: _TruncMarkupProvider())
+
+    g = LLMGateway()
+    resp = await g.chat(
+        "customer_chat",
+        1,
+        1,
+        [{"role": "user", "content": "直接帮我退款"}],
+        max_tokens=1000,
+        no_cache=True,
+        tools=[{"type": "function", "function": {"name": "propose_refund"}}],
+    )
+    assert seen_tokens == [1000, 1200]
+    assert resp.tool_calls and resp.tool_calls[0].name == "propose_refund"
+    assert resp.content == ""
+
+
 async def test_q3_quota_warn_downgrades_model(monkeypatch):  # type: ignore[no-untyped-def]
     """Q2/Q3 联动：warn（≥80%）水位将降级链切到最低价模型。"""
 

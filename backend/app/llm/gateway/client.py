@@ -29,6 +29,9 @@ from app.llm.gateway.router import MODEL_PROVIDER, SceneKey, router
 
 logger = get_logger("app.llm.gateway")
 
+# 推理模型 thinking 块耗尽 max_tokens 导致空回复时，网关加倍预算重试一次的上限
+_RETRY_MAX_TOKENS_CAP = 1200
+
 QuotaLevel = Literal["ok", "warn", "degraded", "limited"]
 
 
@@ -194,6 +197,44 @@ class LLMGateway:
                             tool_choice=tool_choice,
                         )
                     )
+                    # 推理模型 thinking 块可能耗尽 max_tokens 导致空回复或半截 <tool_call> 文本
+                    # （如 SCNet GLM 推理模式）：加倍预算重试一次，避免把空/残文外发；两次 usage 合并计量
+                    content_text = (resp.content or "").strip()
+                    truncated_empty = not content_text
+                    truncated_markup = content_text.startswith("<tool_call>")
+                    if (
+                        resp.finish_reason == "max_tokens"
+                        and not resp.tool_calls
+                        and (truncated_empty or truncated_markup)
+                        and max_tokens < _RETRY_MAX_TOKENS_CAP
+                    ):
+                        retry_tokens = min(max_tokens * 2 + 200, _RETRY_MAX_TOKENS_CAP)
+                        logger.info(
+                            "模型输出被 max_tokens 截断且为空，加倍预算重试",
+                            scene=scene,
+                            model=model,
+                            first_tokens=max_tokens,
+                            retry_tokens=retry_tokens,
+                        )
+                        second = await provider.chat(
+                            ChatRequest(
+                                messages=messages,  # type: ignore[arg-type]
+                                model=model,
+                                temperature=temperature,
+                                max_tokens=retry_tokens,
+                                timeout=15.0,
+                                tools=tools,
+                                tool_choice=tool_choice,
+                            )
+                        )
+                        merged_usage = Usage(
+                            prompt_tokens=resp.usage.prompt_tokens + second.usage.prompt_tokens,
+                            completion_tokens=(
+                                resp.usage.completion_tokens + second.usage.completion_tokens
+                            ),
+                            total_tokens=resp.usage.total_tokens + second.usage.total_tokens,
+                        )
+                        resp = second.model_copy(update={"usage": merged_usage})
                 finally:
                     release()
                 latency_ms = int((time.monotonic() - started) * 1000)

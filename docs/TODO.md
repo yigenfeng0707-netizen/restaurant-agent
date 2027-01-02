@@ -545,5 +545,11 @@
     支持 `--sample/--seed` 确定性抽样、`--dry-run`、JSON 报告；无真实 Key 或 Mock 模式自动跳过（退出码 0）；
   - `.github/workflows/live-eval.yml`：每周一 + 手动触发，Secrets `RA_SCNET_API_KEY/BASE_URL/MODEL`，
     报告上传 artifact 并写入 Step Summary，低于 0.85 标红；
-  - 单测 `tests/unit/test_live_eval.py`（6 例：数据集校验/三类 rubric/抽样确定性/异常隔离/跳过与 dry-run）
+  - 单测 `tests/unit/test_live_eval.py`（7 例：数据集校验/三类 rubric/抽样确定性/多步桩工具循环/异常隔离/跳过与 dry-run）
+- ✅ 真实模型评测驱动修复（2027-01-02，GLM-5.3-Flash-Event）：
+  - 推理模型 thinking 耗尽 max_tokens → 空回复/半截 `<tool_call>` 残文：`tool_loop` 单步预算 300→1000，
+    LLM 网关在 `finish_reason=max_tokens` 且空回复或 `<tool_call>` 残文时加倍预算重试一次（上限 1200，usage 合并计量），
+    单测 `test_llm_gateway.py` 新增 2 例；工具类用例改为多步 ReAct 桩工具循环（贴近生产 tool_loop）
+  - 已知待跟进：LIVE-TOOL-003 偶发模型口头声称“已提交退款申请”但未调用 `propose_refund`（无提案落库），
+    后续可在 tool_loop 加幻觉守卫（声称已执行但无 proposal_ids → 回落确定性技能）或 Prompt 加固
 - ✅ OpenAPI 重导出（93 路径 / 105 操作）+ admin-web/src/api/schema.d.ts 契约类型同步
