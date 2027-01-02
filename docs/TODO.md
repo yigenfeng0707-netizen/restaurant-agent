@@ -534,4 +534,4 @@
 - ✅ 评测集 `backend/evals/cases.yaml`（26 条：意图 13 / 路由 9 / 工具白名单 2 / Prompt 契约 2）+
   离线跑分 `scripts/run_eval.py`（不调真实模型、CI 可跑，分数线 0.95），已接入 CI unit-test 作业
 - ✅ 测试 tests/unit/test_memory_eval_feedback.py（9 例）；全量 pytest + 护栏回归 + ruff + 评测 26/26 全绿
-- ✅ OpenAPI 重导出（89 路径 / 99 操作）
+- ✅ OpenAPI 重导出（89 路径 / 99 操作）+ admin-web/src/api/schema.d.ts 契约类型同步
