@@ -12,6 +12,7 @@ const NAV = [
   { to: "/customer-profile", label: "顾客画像" },
   { to: "/assistant-feedback", label: "助手反馈" },
   { to: "/assistant-memories", label: "长期记忆" },
+  { to: "/alerts", label: "监控告警" },
   { to: "/audit", label: "审计日志" },
   { to: "/gray", label: "灰度门店" },
 ];

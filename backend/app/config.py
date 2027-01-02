@@ -151,6 +151,12 @@ class Settings(BaseSettings):
     # ---- 监控告警 ----
     wecom_webhook_url: str = ""   # 企业微信机器人
     metrics_retention_days: int = 90
+    # 业务/质量告警阈值（P15 告警闭环）
+    alert_satisfaction_min_samples: int = 5     # 满意度告警最小样本数（近 7 天）
+    alert_satisfaction_min_rate: float = 0.7    # 满意度低于该比例触发告警
+    alert_guardrail_block_min_samples: int = 20  # 护栏拦截率告警最小样本数（近 24 小时）
+    alert_guardrail_block_rate: float = 0.2     # 拦截率高于该比例触发告警
+    alert_queue_backlog_threshold: int = 100    # 会话队列积压阈值（条）
 
     # ---- 前后端分离（spec 07） ----
     # 跨域白名单（逗号分隔）；空 = 不允许跨域（生产默认）。

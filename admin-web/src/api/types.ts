@@ -172,3 +172,41 @@ export interface HardCaseExport {
   count: number;
   yaml: string;
 }
+
+export interface AlertItem {
+  id: number;
+  tenant_id: number;
+  store_id: number | null;
+  alert_type: string;
+  level: string;
+  title: string;
+  status: string;
+  detail: string;
+  source: string;
+  dedup_key: string;
+  count: number;
+  first_fired_at?: string | null;
+  last_fired_at?: string | null;
+  acked_by?: number | null;
+  acked_at?: string | null;
+  resolved_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface AlertCounts {
+  open: number;
+  ack: number;
+  resolved: number;
+}
+
+export interface AlertListResp {
+  items: AlertItem[];
+  counts: AlertCounts;
+  total: number;
+}
+
+export interface AlertEvaluateResp {
+  fired: string[];
+  resolved: string[];
+}

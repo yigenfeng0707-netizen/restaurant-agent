@@ -20,7 +20,6 @@ from app.db.session import AsyncSessionFactory
 from app.llm.gateway.client import QuotaGate, QuotaLevel, UsageSink
 from app.models.ai import LlmUsageLog
 from app.models.quota import QuotaUsage, QuotaUsageDaily
-from app.monitoring.alerts import alerter
 
 logger = get_logger("app.service.quota")
 
@@ -222,11 +221,16 @@ async def _check_cost_spike(tenant_id: int, store_id: int) -> None:
         )
         vals = [r[0] for r in rows.all()]
         if len(vals) == 2 and vals[1] > 0 and vals[0] > 3 * vals[1]:
-            await alerter.send(
+            from app.monitoring.alerts import emit_alert
+
+            await emit_alert(
                 "严重",
                 "token 成本日环比异常",
                 f"租户{tenant_id} 今日消耗 {vals[0]} > 昨日 {vals[1]} 的 3 倍，已冻结非核心场景",
                 dedup_key=f"cost_spike:{tenant_id}:{today}",
+                source="quota",
+                alert_type="cost_spike",
+                tenant_id=tenant_id,
             )
 
 

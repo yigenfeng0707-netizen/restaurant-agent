@@ -24,7 +24,7 @@ from sqlalchemy import update
 from app.core.logging import get_logger
 from app.db.session import AsyncSessionFactory
 from app.models.audit import ScheduledJobRun
-from app.monitoring.alerts import alerter, metrics
+from app.monitoring.alerts import metrics
 
 logger = get_logger("app.tasks.scheduler")
 
@@ -154,11 +154,15 @@ class JobScheduler:
         await self._close_run(run_id, finished, success, rows, result, error)
         metrics.record_task_run(name, success)
         if not success:
-            await alerter.send(
+            from app.monitoring.alerts import emit_alert
+
+            await emit_alert(
                 "严重",
                 f"定时任务失败：{name}",
                 error or "未知错误",
                 dedup_key=f"task_fail:{name}",
+                source="scheduler",
+                alert_type=f"task_fail:{name}",
             )
         logger.info(
             "任务执行完成",

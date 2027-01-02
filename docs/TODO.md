@@ -555,4 +555,13 @@
     （不把无提案支撑的承诺发给顾客）；已调用提案工具生成 proposal_ids 后同款话术正常放行；
     单测 4 例（顾客退款/店主采购单回落、有提案放行、正常咨询不误伤）
   - 同步提高技能单步预算（kb_qa/complaint/reservation/brief 256~400 → 600），降低推理模型思考耗尽导致空回复概率
-- ✅ OpenAPI 重导出（93 路径 / 105 操作）+ admin-web/src/api/schema.d.ts 契约类型同步
+- ✅ 监控告警闭环（2027-01-02）：
+  - `app/service/alert_svc.py`：复用 `alerts` 表（tenant_id=0 为平台级运维/质量告警），
+    告警落库/重复触发计数/确认（open→ack）/恢复（→resolved）/列表计数；跨租户确认保护；
+  - `app/monitoring/alerts.py`：`emit_alert` 统一先落库再去重推企微（队列死信/调度失败/配额成本/监控评估均接入）；
+    `evaluate_and_alert` 增加**恢复闭环**（指标不再命中 → 自动 resolved + 恢复通知），
+    新增业务/质量指标检查：助手满意度（近 7 天 <70% 且 ≥5 条）、护栏拦截率（近 24h >20% 且 ≥20 条）、
+    会话队列积压（>100 条），阈值可在 config 调整；
+  - 管理后台 `/api/v1/admin/alerts`：列表（状态筛选+计数）、确认（写审计 alert.ack）、
+    立即评估（写审计 alert.evaluate）；admin-web 新增「监控告警」页；前端 3 例测试、后端 4 例测试
+- ✅ OpenAPI 重导出（96 路径 / 108 操作）+ admin-web/src/api/schema.d.ts 契约类型同步

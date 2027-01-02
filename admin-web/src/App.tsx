@@ -3,6 +3,7 @@ import { useSession } from "./auth/session";
 import { Layout } from "./components/Layout";
 import { AssistantFeedback } from "./pages/AssistantFeedback";
 import { AssistantMemories } from "./pages/AssistantMemories";
+import { MonitoringAlerts } from "./pages/MonitoringAlerts";
 import { AuditLogs } from "./pages/AuditLogs";
 import { CostReport } from "./pages/CostReport";
 import { CustomerProfile } from "./pages/CustomerProfile";
@@ -37,6 +38,7 @@ export function App() {
           <Route path="/customer-profile" element={<CustomerProfile />} />
           <Route path="/assistant-feedback" element={<AssistantFeedback />} />
           <Route path="/assistant-memories" element={<AssistantMemories />} />
+          <Route path="/alerts" element={<MonitoringAlerts />} />
           <Route path="/audit" element={<AuditLogs />} />
           <Route path="/gray" element={<Gray />} />
           <Route path="*" element={<Navigate to="/tenants" replace />} />

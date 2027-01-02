@@ -1,12 +1,15 @@
-"""监控告警（方案 7.3）：指标采集 + 企业微信机器人告警 + 告警去重与恢复通知。
+"""监控告警（方案 7.3）：指标采集 + 告警落库/去重/恢复闭环 + 企业微信机器人推送。
 
 指标与阈值（表 9）：
 - 核心接口可用性 ≥99%/月；5 分钟错误率 >1% 即时告警
 - 消息响应 P95 ≤3s；10 分钟 P95 >5s 即时告警
 - 定时任务成功率 ≥99.5%；失败重试后仍失败即时告警
 - 平台接口同步延迟 ≤10 分钟；>30 分钟即时告警
-- token 成本：达预算 80% 预警、100% 限流；日报
-- 拨测每分钟，连续 3 次失败即时告警
+- token 成本：达预算 80% 预警、100% 限流；日环比异常即时告警
+- 业务/质量（P15 闭环）：助手满意度过低、护栏拦截率偏高、会话队列积压
+
+告警闭环：`emit_alert` 统一先落库（alerts 表，tenant_id=0 为平台级）再去重推送；
+`evaluate_and_alert` 每轮评估阈值并对比库内活跃告警，指标恢复后自动置 resolved 并推送恢复通知。
 """
 
 from __future__ import annotations
@@ -69,6 +72,7 @@ class Metrics:
         self.msg_latency_10min = SlidingWindow(600)     # 值=端到端秒
         self.task_failures: dict[str, int] = {}         # job -> 连续失败计数
         self.sync_lag_sec: dict[str, float] = {}        # store -> 同步延迟秒
+        self.queue_backlog: int = 0                     # 会话队列待处理消息数（最近一次评估）
 
     def record_http_request(self, status_code: int, duration_sec: float) -> None:
         self.http_errors_5min.add(1.0 if status_code >= 500 else 0.0)
@@ -82,6 +86,9 @@ class Metrics:
 
     def record_sync_lag(self, store_key: str, lag_sec: float) -> None:
         self.sync_lag_sec[store_key] = lag_sec
+
+    def record_queue_backlog(self, backlog: int) -> None:
+        self.queue_backlog = max(0, int(backlog))
 
     # ---- 阈值判断（方案 7.3）----
     def check_http_error_rate(self) -> bool:
@@ -108,6 +115,7 @@ class Metrics:
             "msg_samples_10min": self.msg_latency_10min.count,
             "task_consecutive_failures": dict(self.task_failures),
             "sync_lag_sec": dict(self.sync_lag_sec),
+            "queue_backlog": self.queue_backlog,
         }
 
 
@@ -167,32 +175,214 @@ class Alerter:
 alerter = Alerter()
 
 
-async def evaluate_and_alert() -> None:
-    """周期性评估阈值并触发告警（由 worker 每分钟调度）。"""
-    fired: list[tuple[str, str, str]] = []
+async def emit_alert(
+    level: str,
+    title: str,
+    detail: str,
+    *,
+    dedup_key: str | None = None,
+    source: str = "monitor",
+    alert_type: str | None = None,
+    tenant_id: int = 0,
+) -> bool:
+    """统一告警出口：先落库（失败不影响推送）再去重推送企微，返回是否真正下发。"""
+    key = alert_type or dedup_key or title
+    try:
+        from app.service.alert_svc import fire_alert
+
+        await fire_alert(
+            alert_type=key,
+            level=level,
+            title=title,
+            detail=detail,
+            source=source,
+            dedup_key=dedup_key or key,
+            tenant_id=tenant_id,
+        )
+    except Exception as exc:  # 告警落库失败不得影响主流程/推送
+        logger.warning("告警落库失败（不影响推送）", alert=key, error=str(exc))
+    return await alerter.send(level, title, detail, dedup_key=dedup_key or key)
+
+
+# ---- 业务/质量告警检查（DB / Redis；异常由调用方捕获） ----
+
+
+async def _check_assistant_satisfaction() -> dict[str, str] | None:
+    """近 7 天助手反馈满意度低于阈值（样本数达标才告警）。"""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import case, func, select
+
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.ai import AgentFeedback
+
+    since = datetime.now(UTC) - timedelta(days=7)
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            row = (
+                await session.execute(
+                    select(
+                        func.count(AgentFeedback.id),
+                        func.coalesce(
+                            func.sum(case((AgentFeedback.rating == 1, 1), else_=0)), 0
+                        ),
+                    ).where(AgentFeedback.created_at >= since)
+                )
+            ).one()
+    total, up = int(row[0] or 0), int(row[1] or 0)
+    if total < settings.alert_satisfaction_min_samples:
+        return None
+    rate = up / total
+    if rate >= settings.alert_satisfaction_min_rate:
+        return None
+    return {
+        "alert_type": "assistant_satisfaction",
+        "level": "警告",
+        "title": "助手满意度低于阈值",
+        "detail": (
+            f"近 7 天满意度 {rate:.0%}（{up}/{total}，"
+            f"阈值 {settings.alert_satisfaction_min_rate:.0%}）"
+        ),
+        "source": "feedback",
+    }
+
+
+async def _check_guardrail_block_rate() -> dict[str, str] | None:
+    """近 24 小时护栏拦截率高于阈值（样本数达标才告警）。"""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import case, func, select
+
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.message import AgentReply
+
+    since = datetime.now(UTC) - timedelta(hours=24)
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            row = (
+                await session.execute(
+                    select(
+                        func.count(AgentReply.id),
+                        func.coalesce(
+                            func.sum(case((AgentReply.guardrail_hit == "blocked", 1), else_=0)),
+                            0,
+                        ),
+                    ).where(AgentReply.created_at >= since)
+                )
+            ).one()
+    total, blocked = int(row[0] or 0), int(row[1] or 0)
+    if total < settings.alert_guardrail_block_min_samples:
+        return None
+    rate = blocked / total
+    if rate <= settings.alert_guardrail_block_rate:
+        return None
+    return {
+        "alert_type": "guardrail_block_rate",
+        "level": "警告",
+        "title": "护栏拦截率偏高",
+        "detail": (
+            f"近 24 小时拦截率 {rate:.0%}（{blocked}/{total}，"
+            f"阈值 {settings.alert_guardrail_block_rate:.0%}）"
+        ),
+        "source": "guardrail",
+    }
+
+
+async def _check_queue_backlog() -> dict[str, str] | None:
+    """会话队列积压超过阈值。"""
+    from app.tasks.queue import STREAM_KEY
+
+    redis = get_redis()
+    backlog = int(await redis.xlen(STREAM_KEY))
+    metrics.record_queue_backlog(backlog)
+    if backlog <= settings.alert_queue_backlog_threshold:
+        return None
+    return {
+        "alert_type": "queue_backlog",
+        "level": "警告",
+        "title": "会话消息队列积压",
+        "detail": f"待处理消息 {backlog} 条（阈值 {settings.alert_queue_backlog_threshold}）",
+        "source": "queue",
+    }
+
+
+async def evaluate_and_alert() -> dict[str, list[str]]:
+    """周期性评估阈值：触发告警（落库+企微去重推送），指标恢复时自动关闭并推送恢复通知。
+
+    返回 {"fired": [告警类型...], "resolved": [已恢复类型...]}，便于手动触发接口与测试断言。
+    """
+    current: dict[str, tuple[str, str, str, str]] = {}
+    snap = metrics.snapshot()
     if metrics.check_http_error_rate():
-        snap = metrics.snapshot()
-        fired.append((
-            "严重", "核心接口错误率告警",
+        current["http_error_rate"] = (
+            "严重",
+            "核心接口错误率告警",
             f"近5分钟错误率 {snap['http_error_rate_5min']:.2%}（阈值 1%）",
-        ))
+            "metrics",
+        )
     if metrics.check_msg_p95():
-        snap = metrics.snapshot()
-        fired.append((
-            "严重", "消息响应 P95 告警",
+        current["msg_p95"] = (
+            "严重",
+            "消息响应 P95 告警",
             f"近10分钟 P95={snap['msg_p95_10min_sec']}s（阈值 5s）",
-        ))
+            "metrics",
+        )
     failed_jobs = metrics.check_task_failures()
     if failed_jobs:
-        fired.append(("严重", "定时任务连续失败", f"任务：{','.join(failed_jobs)}"))
+        current["task_failure"] = (
+            "严重",
+            "定时任务连续失败",
+            f"任务：{','.join(failed_jobs)}",
+            "scheduler",
+        )
     lagged = metrics.check_sync_lag()
     if lagged:
-        fired.append((
-            "警告", "平台同步延迟告警",
-            f"超 30 分钟的门店键：{','.join(lagged[:5])}（共 {len(lagged)} 个）",
-        ))
-    for level, title, detail in fired:
-        await alerter.send(level, title, detail, dedup_key=title)
+        current["sync_lag"] = (
+            "警告",
+            "平台同步延迟告警",
+            f"超 {settings.sync_lag_alert_min} 分钟的门店键：{','.join(lagged[:5])}"
+            f"（共 {len(lagged)} 个）",
+            "sync",
+        )
+
+    # 业务/质量指标（DB/Redis 查询失败只记日志，不阻断其它告警评估）
+    for check in (_check_assistant_satisfaction, _check_guardrail_block_rate, _check_queue_backlog):
+        try:
+            item = await check()
+        except Exception as exc:
+            logger.warning("业务告警检查失败", check=check.__name__, error=str(exc))
+            item = None
+        if item is not None:
+            current[item["alert_type"]] = (
+                item["level"],
+                item["title"],
+                item["detail"],
+                item["source"],
+            )
+
+    fired: list[str] = []
+    for key, (level, title, detail, source) in current.items():
+        await emit_alert(level, title, detail, dedup_key=key, source=source, alert_type=key)
+        fired.append(key)
+
+    # 恢复闭环：库内活跃但本轮不再命中的告警 → resolved + 恢复通知
+    resolved: list[str] = []
+    try:
+        from app.service.alert_svc import active_alert_types, resolve_alerts
+
+        for key in await active_alert_types(tenant_id=0):
+            if key in current:
+                continue
+            rows = await resolve_alerts(alert_type=key, tenant_id=0)
+            if rows:
+                await alerter.resolve(key, f"{rows[0]['title']}（已恢复）")
+                resolved.append(key)
+    except Exception as exc:
+        logger.warning("告警恢复检查失败", error=str(exc))
+
+    return {"fired": sorted(fired), "resolved": sorted(resolved)}
 
 
 async def run_alert_loop(stop: asyncio.Event | None = None) -> None:

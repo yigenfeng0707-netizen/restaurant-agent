@@ -18,6 +18,7 @@ from app.api.routers.admin import assistant as admin_assistant
 from app.api.routers.admin import auth as admin_auth
 from app.api.routers.admin import business as admin_business
 from app.api.routers.admin import kb as admin_kb
+from app.api.routers.admin import monitoring as admin_monitoring
 from app.api.routers.admin import privacy as admin_privacy
 from app.api.routers.admin import tenant as admin_tenant
 from app.api.routers.webhook import douyin, meituan, wechat
@@ -119,6 +120,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_business.router, prefix=api)
     app.include_router(admin_analytics.router, prefix=api)
     app.include_router(admin_assistant.router, prefix=api)
+    app.include_router(admin_monitoring.router, prefix=api)
     app.include_router(miniapp.router, prefix=api)
     app.include_router(customer.router, prefix=api)
     app.include_router(pay.router, prefix=api)

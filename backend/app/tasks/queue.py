@@ -17,7 +17,7 @@ from typing import Any
 
 from app.core.logging import get_logger
 from app.core.redis import get_redis
-from app.monitoring.alerts import alerter
+from app.monitoring.alerts import emit_alert
 
 logger = get_logger("app.tasks.queue")
 
@@ -109,11 +109,13 @@ async def _dead(redis: Any, fields: dict[str, str], entry_id: str, error: str) -
     dead_fields = {**fields, "dead_reason": error, "dead_at": str(time.time())}
     await redis.xadd(DEAD_STREAM_KEY, dead_fields, maxlen=MAX_STREAM_LEN, approximate=True)
     await redis.xack(STREAM_KEY, GROUP, entry_id)
-    await alerter.send(
+    await emit_alert(
         "严重",
         "会话消息进入死信流",
         f"msg_id={fields.get('msg_id')} attempt={fields.get('attempt')} error={error}",
         dedup_key=f"dead:{fields.get('msg_id')}",
+        source="queue",
+        alert_type="queue_dead_letter",
     )
     logger.error("消息移入死信流", stream=DEAD_STREAM_KEY, msg_id=fields.get("msg_id"), error=error)
 
