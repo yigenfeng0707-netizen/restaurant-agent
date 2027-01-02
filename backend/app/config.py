@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     volc_api_key: str = ""       # 火山引擎（doubao 系列）
     scnet_api_key: str = ""      # 国家超算互联网 SCNet（Anthropic 协议）
     scnet_base_url: str = "https://api.scnet.cn/api/llm/anthropic/v1/messages"
-    scnet_model: str = "SCNet-Max"
+    scnet_model: str = "GLM-5.3-Flash-Event"
     # SCNet 单价（元/千 token）未随网关返回，默认按主力大模型保守估算，可用 RA_ 环境变量按合同单价覆盖
     scnet_input_price_per_1k: float = 0.002
     scnet_output_price_per_1k: float = 0.006
