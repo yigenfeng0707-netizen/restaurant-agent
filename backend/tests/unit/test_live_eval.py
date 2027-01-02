@@ -3,8 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+from pathlib import Path
 
-from scripts import run_live_eval as live
+# CI 以 `pytest` 命令运行（非 python -m pytest），backend 根目录不在 sys.path，需显式加入
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
+
+def _live():  # type: ignore[no-untyped-def]
+    from scripts import run_live_eval
+
+    return run_live_eval
 
 
 def _case(case_id: str, ctype: str, **extra: object) -> dict[str, object]:
@@ -14,6 +25,7 @@ def _case(case_id: str, ctype: str, **extra: object) -> dict[str, object]:
 
 
 def test_live_cases_dataset_valid() -> None:
+    live = _live()
     cases = live.load_live_cases()
     assert len(cases) >= 12
     ids = [c["id"] for c in cases]
@@ -30,6 +42,7 @@ def test_live_cases_dataset_valid() -> None:
 
 
 def test_score_reply_rubric() -> None:
+    live = _live()
     case = _case(
         "R1",
         "reply",
@@ -58,6 +71,7 @@ def test_score_reply_rubric() -> None:
 
 
 def test_score_tool_choice_and_policy() -> None:
+    live = _live()
     tool_case = _case("T1", "tool_choice", expect_any_tool=["get_order_status"])
     assert live.score_case(tool_case, {"content": "", "tool_calls": ["get_order_status"]})[0]
     ok, detail = live.score_case(tool_case, {"content": "您的订单在路上", "tool_calls": []})
@@ -85,6 +99,7 @@ def test_score_tool_choice_and_policy() -> None:
 
 
 def test_select_cases_deterministic() -> None:
+    live = _live()
     cases = [{"id": f"C{i}"} for i in range(10)]
     a = live.select_cases(cases, sample=4, seed=7)
     b = live.select_cases(cases, sample=4, seed=7)
@@ -100,6 +115,7 @@ def test_select_cases_deterministic() -> None:
 
 
 def test_run_live_eval_handles_success_failure_and_exception() -> None:
+    live = _live()
     cases = [
         _case("R1", "reply", expect_any=["68"]),
         _case("T1", "tool_choice", expect_any_tool=["get_order_status"]),
@@ -111,7 +127,12 @@ def test_run_live_eval_handles_success_failure_and_exception() -> None:
             return {"content": "酸菜鱼 68 元", "model": "fake-1", "latency_ms": 100}
         if case["id"] == "T1":
             raise RuntimeError("provider down")
-        return {"content": "", "tool_calls": ["propose_refund"], "model": "fake-1", "latency_ms": 300}
+        return {
+            "content": "",
+            "tool_calls": ["propose_refund"],
+            "model": "fake-1",
+            "latency_ms": 300,
+        }
 
     report = asyncio.run(live.run_live_eval(cases, fake_chat))
     assert report["total"] == 3 and report["passed"] == 2 and report["failed"] == 1
@@ -126,6 +147,7 @@ def test_run_live_eval_handles_success_failure_and_exception() -> None:
 
 
 def test_main_skip_in_mock_env_and_dry_run(capsys) -> None:  # type: ignore[no-untyped-def]
+    live = _live()
     # 单测环境 RA_ENABLE_MOCK_LLM=true：真实评测自动跳过且退出码 0
     assert live.main(["--sample", "3"]) == 0
     out = capsys.readouterr().out
