@@ -25,6 +25,10 @@ ECS_HOST="${ECS_HOST:-47.98.35.86}"
 ECS_USER="${ECS_USER:-root}"
 ECS_PORT="${ECS_PORT:-22}"
 ECS_SSH_KEY="${ECS_SSH_KEY:-$HOME/.ssh/aliyun_ecs}"
+# 环境变量里的 ~ 不会自动展开（如 CI 传 ~/.ssh/ecs_deploy），这里显式展开
+case "$ECS_SSH_KEY" in
+  "~/"*) ECS_SSH_KEY="${HOME}/${ECS_SSH_KEY#\~/}" ;;
+esac
 ECS_DIR="${ECS_DIR:-/opt/restaurant-agent}"
 ECS_PUBLIC_URL="${ECS_PUBLIC_URL:-https://restaurant.opcopcos.cn}"
 PIP_INDEX_URL="${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}"
