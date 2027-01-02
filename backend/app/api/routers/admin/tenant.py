@@ -9,7 +9,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.deps import Principal, ensure_tenant_scope, require_any_perm, require_platform_perm
+from app.api.deps import (
+    Principal,
+    ensure_tenant_scope,
+    require_any_perm,
+    require_perm,
+    require_platform_perm,
+    require_tenant_id,
+)
 from app.service.audit_svc import write_audit
 from app.service.tenant_svc import create_tenant, get_store, list_stores, register_store
 
@@ -96,6 +103,15 @@ async def add_store(
         detail={"target_tenant": tenant_id, "target_store": store.id},
     )
     return {"store_id": store.id, "adapt_steps": ["导入知识库模板", "配置话术", "绑定平台账号"]}
+
+
+@router.get("/stores", summary="当前租户门店列表（管理后台门店下拉选择）")
+async def current_tenant_stores(
+    principal: Annotated[Principal, Depends(require_perm("tenant:read"))],
+) -> dict:
+    tenant_id = require_tenant_id(principal)
+    rows = await list_stores(tenant_id)
+    return {"items": [{"id": s.id, "name": s.name, "status": s.status} for s in rows]}
 
 
 @router.get("/tenants/{tenant_id}/stores", summary="租户门店列表")

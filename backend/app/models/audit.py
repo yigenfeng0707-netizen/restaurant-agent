@@ -125,6 +125,21 @@ class Alert(Base, TimestampMixin, TenantScopedMixin):
     )
 
 
+class AlertSetting(Base, TimestampMixin):
+    """告警配置（平台级单行）：阈值覆盖、通知渠道开关、静默/维护窗口。"""
+
+    __tablename__ = "alert_settings"
+    __data_level_default__ = DataLevel.L2
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    scope_key: Mapped[str] = mapped_column(String(32), nullable=False, unique=True, default="global")
+    thresholds: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    channels: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    mute_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    mute_reason: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    updated_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
 class SyncCursor(Base):
     """平台同步游标（spec 04 §4.3）。"""
 
@@ -166,4 +181,12 @@ class PendingAction(Base, TimestampMixin, TenantScopedMixin):
     )
 
 
-__all__ = ["Alert", "AuditLog", "IdempotencyKey", "PendingAction", "ScheduledJobRun", "SyncCursor"]
+__all__ = [
+    "Alert",
+    "AlertSetting",
+    "AuditLog",
+    "IdempotencyKey",
+    "PendingAction",
+    "ScheduledJobRun",
+    "SyncCursor",
+]

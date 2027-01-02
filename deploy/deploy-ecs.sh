@@ -16,6 +16,9 @@
 #   ECS_PUBLIC_URL=https://restaurant.opcopcos.cn
 #   PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/   # 仅 ECS 构建使用
 #   NPM_REGISTRY=https://registry.npmmirror.com             # 仅 ECS 构建使用
+#   PIP_INDEX_URL_FALLBACK=https://pypi.tuna.tsinghua.edu.cn/simple  # 主源失败/超时自动切换
+#   NPM_REGISTRY_FALLBACK=https://registry.npmjs.org                 # 主源失败/超时自动切换
+#   BUILD_TIMEOUT_SEC=900  # 单次镜像构建超时（秒），超时视作失败并切换备用源
 #   KEEP_IMAGES=3          # 发布成功后保留最近 N 个镜像（含回滚用旧镜像）
 set -euo pipefail
 
@@ -33,6 +36,9 @@ ECS_DIR="${ECS_DIR:-/opt/restaurant-agent}"
 ECS_PUBLIC_URL="${ECS_PUBLIC_URL:-https://restaurant.opcopcos.cn}"
 PIP_INDEX_URL="${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}"
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
+PIP_INDEX_URL_FALLBACK="${PIP_INDEX_URL_FALLBACK:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+NPM_REGISTRY_FALLBACK="${NPM_REGISTRY_FALLBACK:-https://registry.npmjs.org}"
+BUILD_TIMEOUT_SEC="${BUILD_TIMEOUT_SEC:-900}"
 KEEP_IMAGES="${KEEP_IMAGES:-3}"
 DRY_RUN="${DRY_RUN:-0}"
 
@@ -55,7 +61,7 @@ if [ "$DRY_RUN" = "1" ]; then
   log "DRY_RUN=1：将执行以下步骤（不实际改动服务器）"
   log "1) git archive HEAD | ssh tar -x -C ${ECS_DIR}"
   log "2) 备份 DB → backups/pre_deploy_${TAG}.dump 与 vars-prod.${TAG}.bak"
-  log "3) docker build --build-arg PIP_INDEX_URL=${PIP_INDEX_URL} --build-arg NPM_REGISTRY=${NPM_REGISTRY} -t restaurant-agent:${TAG} ."
+  log "3) docker build（超时 ${BUILD_TIMEOUT_SEC}s；主源 PIP=${PIP_INDEX_URL} NPM=${NPM_REGISTRY}，失败自动切换备用源 PIP=${PIP_INDEX_URL_FALLBACK} NPM=${NPM_REGISTRY_FALLBACK}）-t restaurant-agent:${TAG} ."
   log "4) TAG=${TAG} ./ra-compose.sh run --rm --no-deps --entrypoint sh app-web -c 'cd /app && alembic upgrade head'"
   log "5) TAG=${TAG} ./ra-compose.sh up -d --no-build --no-deps app-web app-worker"
   log "6) 更新 vars-prod 的 TAG → 健康检查 ${ECS_PUBLIC_URL}/api/v1/health（失败自动回滚）"
@@ -76,13 +82,26 @@ remote "cd '${ECS_DIR}' && mkdir -p backups \
   && ls -lh backups/pre_deploy_${TAG}.dump | awk '{print \"  备份：\" \$5, \$9}'"
 log "   上一版本镜像：${OLD_TAG}"
 
-# 3. 构建镜像（单次构建，web/worker 共用；可切换国内 PyPI/npm 镜像加速）
-log "3/6 构建镜像 restaurant-agent:${TAG} ..."
-remote "cd '${ECS_DIR}' && docker build --progress=plain -f deploy/Dockerfile \
-  --build-arg PIP_INDEX_URL='${PIP_INDEX_URL}' \
-  --build-arg NPM_REGISTRY='${NPM_REGISTRY}' \
-  -t 'restaurant-agent:${TAG}' . > ra-build.log 2>&1 \
-  || { tail -30 ra-build.log; exit 1; }; tail -2 ra-build.log"
+# 3. 构建镜像（单次构建，web/worker 共用；主镜像源失败/超时自动切换备用源重试）
+build_once() {
+  local pip_url="$1" npm_url="$2"
+  remote "cd '${ECS_DIR}' && timeout ${BUILD_TIMEOUT_SEC}s docker build --progress=plain -f deploy/Dockerfile \
+    --build-arg PIP_INDEX_URL='${pip_url}' \
+    --build-arg NPM_REGISTRY='${npm_url}' \
+    --build-arg PIP_DEFAULT_TIMEOUT=60 \
+    --build-arg PIP_RETRIES=5 \
+    -t 'restaurant-agent:${TAG}' . > ra-build.log 2>&1"
+}
+log "3/6 构建镜像 restaurant-agent:${TAG}（超时 ${BUILD_TIMEOUT_SEC}s，主源失败自动切换备用源）..."
+if ! build_once "${PIP_INDEX_URL}" "${NPM_REGISTRY}"; then
+  log "   主镜像源构建失败/超时，切换备用源重试（PIP=${PIP_INDEX_URL_FALLBACK} NPM=${NPM_REGISTRY_FALLBACK}）..."
+  remote "cd '${ECS_DIR}' && tail -15 ra-build.log" || true
+  if ! build_once "${PIP_INDEX_URL_FALLBACK}" "${NPM_REGISTRY_FALLBACK}"; then
+    remote "cd '${ECS_DIR}' && tail -30 ra-build.log" || true
+    fail "镜像构建失败（主/备镜像源均失败），线上旧容器 ${OLD_TAG} 未切换"
+  fi
+fi
+remote "cd '${ECS_DIR}' && tail -2 ra-build.log"
 
 # 4. 数据库迁移（容器内执行 alembic，事务化 DDL，幂等）
 log "4/6 执行数据库迁移..."

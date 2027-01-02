@@ -3,6 +3,7 @@ import { client, unwrap } from "../api/client";
 import type { ListResp, MemoryItem } from "../api/types";
 import { Modal } from "../components/Modal";
 import { Msg } from "../components/Msg";
+import { StoreSelect } from "../components/StoreSelect";
 import { Table } from "../components/Table";
 import { useAsync } from "../hooks/useAsync";
 
@@ -156,15 +157,7 @@ export function AssistantMemories() {
       <h2>长期记忆管理</h2>
       <div className="card">
         <div className="row">
-          <div>
-            <label htmlFor="am-store">门店 ID</label>
-            <input
-              id="am-store"
-              type="number"
-              value={storeId}
-              onChange={(e) => setStoreId(e.target.value)}
-            />
-          </div>
+          <StoreSelect id="am-store" value={storeId} onChange={setStoreId} />
           <div>
             <label htmlFor="am-scope">作用域</label>
             <select id="am-scope" value={scope} onChange={(e) => setScope(e.target.value)}>

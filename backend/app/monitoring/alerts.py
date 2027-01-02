@@ -137,33 +137,96 @@ class Alerter:
         detail: str,
         dedup_key: str | None = None,
     ) -> bool:
-        """发送告警；返回是否真正下发。webhook 未配置时仅记日志。"""
-        if not self.webhook_url:
-            logger.warning("告警（未配置企业微信机器人，仅日志）", level=level, title=title, detail=detail)
+        """发送告警；返回是否真正下发。
+
+        - 静默/维护窗口内跳过推送（告警仍由 `emit_alert` 落库计数）；
+        - 通知渠道由 `alert_settings.channels` 控制（企微机器人 + 通用 Webhook）；
+        - 企业微信配置 `wecom_mention_mobiles` 时改用 text 消息 @负责人；
+        - 同 key 30 分钟去重；未配置任何渠道时仅记日志。
+        """
+        from app.service.alert_svc import get_alert_settings
+
+        cfg = await get_alert_settings()
+        if cfg.get("muted"):
+            logger.info(
+                "告警静默窗口内跳过推送（已落库）",
+                level=level,
+                title=title,
+                mute_until=cfg.get("mute_until"),
+            )
             return False
-        redis = get_redis()
+        channels = cfg.get("channels") or {}
+        wecom_url = self.webhook_url or settings.wecom_webhook_url
+        has_wecom = bool(wecom_url and channels.get("wecom_enabled", True))
+        has_webhook = bool(settings.alert_webhook_url and channels.get("webhook_enabled", True))
+        if not has_wecom and not has_webhook:
+            logger.warning(
+                "告警（未配置可用通知渠道，仅日志）", level=level, title=title, detail=detail
+            )
+            return False
         if dedup_key:
+            redis = get_redis()
             dedup = f"alert:dedup:{dedup_key}"
             if not await redis.set(dedup, "1", ex=self.DEDUP_TTL_SEC, nx=True):
                 logger.info("告警去重跳过", dedup_key=dedup_key)
                 return False
-        payload = {
-            "msgtype": "markdown",
-            "markdown": {
-                "content": (
-                    f"**【{level}】{title}**\n"
-                    f"> 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}\n"
-                    f"> 详情：{detail}"
-                )
-            },
-        }
+        delivered = False
+        if has_wecom:
+            delivered = await self._send_wecom(wecom_url, level, title, detail) or delivered
+        if has_webhook:
+            delivered = await self._send_webhook(level, title, detail) or delivered
+        return delivered
+
+    async def _send_wecom(self, url: str, level: str, title: str, detail: str) -> bool:
+        now_text = time.strftime("%Y-%m-%d %H:%M:%S")
+        mobiles = [
+            m.strip()
+            for m in settings.wecom_mention_mobiles.replace("，", ",").split(",")
+            if m.strip()
+        ]
+        if mobiles:
+            payload: dict = {
+                "msgtype": "text",
+                "text": {
+                    "content": f"【{level}】{title}\n时间：{now_text}\n详情：{detail}",
+                    "mentioned_mobile_list": mobiles,
+                },
+            }
+        else:
+            payload = {
+                "msgtype": "markdown",
+                "markdown": {
+                    "content": (
+                        f"**【{level}】{title}**\n"
+                        f"> 时间：{now_text}\n"
+                        f"> 详情：{detail}"
+                    )
+                },
+            }
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.post(self.webhook_url, json=payload)
+                resp = await client.post(url, json=payload)
             resp.raise_for_status()
             return True
         except Exception as exc:
-            logger.error("告警发送失败", title=title, error=str(exc))
+            logger.error("企业微信告警发送失败", title=title, error=str(exc))
+            return False
+
+    async def _send_webhook(self, level: str, title: str, detail: str) -> bool:
+        payload = {
+            "source": "restaurant-agent",
+            "level": level,
+            "title": title,
+            "detail": detail,
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        }
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.post(settings.alert_webhook_url, json=payload)
+            resp.raise_for_status()
+            return True
+        except Exception as exc:
+            logger.error("通用 Webhook 告警发送失败", title=title, error=str(exc))
             return False
 
     async def resolve(self, dedup_key: str, title: str) -> None:
@@ -173,6 +236,13 @@ class Alerter:
 
 
 alerter = Alerter()
+
+
+async def _thresholds() -> dict:
+    """业务告警阈值（DB 配置覆盖 env 默认；读取失败降级 env）。"""
+    from app.service.alert_svc import get_alert_settings
+
+    return (await get_alert_settings())["thresholds"]
 
 
 async def emit_alert(
@@ -231,18 +301,20 @@ async def _check_assistant_satisfaction() -> dict[str, str] | None:
                 )
             ).one()
     total, up = int(row[0] or 0), int(row[1] or 0)
-    if total < settings.alert_satisfaction_min_samples:
+    th = await _thresholds()
+    min_samples = int(th["satisfaction_min_samples"])
+    min_rate = float(th["satisfaction_min_rate"])
+    if total < min_samples:
         return None
     rate = up / total
-    if rate >= settings.alert_satisfaction_min_rate:
+    if rate >= min_rate:
         return None
     return {
         "alert_type": "assistant_satisfaction",
         "level": "警告",
         "title": "助手满意度低于阈值",
         "detail": (
-            f"近 7 天满意度 {rate:.0%}（{up}/{total}，"
-            f"阈值 {settings.alert_satisfaction_min_rate:.0%}）"
+            f"近 7 天满意度 {rate:.0%}（{up}/{total}，阈值 {min_rate:.0%}）"
         ),
         "source": "feedback",
     }
@@ -273,18 +345,20 @@ async def _check_guardrail_block_rate() -> dict[str, str] | None:
                 )
             ).one()
     total, blocked = int(row[0] or 0), int(row[1] or 0)
-    if total < settings.alert_guardrail_block_min_samples:
+    th = await _thresholds()
+    min_samples = int(th["guardrail_block_min_samples"])
+    max_rate = float(th["guardrail_block_rate"])
+    if total < min_samples:
         return None
     rate = blocked / total
-    if rate <= settings.alert_guardrail_block_rate:
+    if rate <= max_rate:
         return None
     return {
         "alert_type": "guardrail_block_rate",
         "level": "警告",
         "title": "护栏拦截率偏高",
         "detail": (
-            f"近 24 小时拦截率 {rate:.0%}（{blocked}/{total}，"
-            f"阈值 {settings.alert_guardrail_block_rate:.0%}）"
+            f"近 24 小时拦截率 {rate:.0%}（{blocked}/{total}，阈值 {max_rate:.0%}）"
         ),
         "source": "guardrail",
     }
@@ -297,13 +371,15 @@ async def _check_queue_backlog() -> dict[str, str] | None:
     redis = get_redis()
     backlog = int(await redis.xlen(STREAM_KEY))
     metrics.record_queue_backlog(backlog)
-    if backlog <= settings.alert_queue_backlog_threshold:
+    th = await _thresholds()
+    limit = int(th["queue_backlog_threshold"])
+    if backlog <= limit:
         return None
     return {
         "alert_type": "queue_backlog",
         "level": "警告",
         "title": "会话消息队列积压",
-        "detail": f"待处理消息 {backlog} 条（阈值 {settings.alert_queue_backlog_threshold}）",
+        "detail": f"待处理消息 {backlog} 条（阈值 {limit}）",
         "source": "queue",
     }
 

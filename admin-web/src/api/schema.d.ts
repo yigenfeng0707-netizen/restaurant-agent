@@ -392,6 +392,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/stores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前租户门店列表（管理后台门店下拉选择） */
+        get: operations["current_tenant_stores_api_v1_admin_stores_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/stores/{store_id}": {
         parameters: {
             query?: never;
@@ -830,8 +847,61 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 告警列表（平台级 + 本租户，支持状态筛选与计数） */
+        /** 告警列表（平台级 + 本租户，支持状态/类型筛选、分页与计数） */
         get: operations["admin_list_alerts_api_v1_admin_alerts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/alerts/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 告警配置（阈值/通知渠道/静默窗口） */
+        get: operations["admin_get_alert_settings_api_v1_admin_alerts_settings_get"];
+        /** 保存告警配置（阈值/通知渠道，写审计） */
+        put: operations["admin_save_alert_settings_api_v1_admin_alerts_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/alerts/mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设置告警静默/维护窗口（期间不推送，仍落库计数；写审计） */
+        post: operations["admin_mute_alerts_api_v1_admin_alerts_mute_post"];
+        /** 解除告警静默窗口（写审计） */
+        delete: operations["admin_unmute_alerts_api_v1_admin_alerts_mute_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/alerts/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 告警趋势统计（近 N 天每日新增/恢复 + 按类型汇总） */
+        get: operations["admin_alert_stats_api_v1_admin_alerts_stats_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -868,6 +938,23 @@ export interface paths {
         put?: never;
         /** 确认告警（open → ack，写审计） */
         post: operations["admin_ack_alert_api_v1_admin_alerts__alert_id__ack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reviews/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 差评回复效果统计（回复率/平台拆分/每日趋势/最近差评） */
+        get: operations["admin_review_insights_api_v1_admin_reviews_insights_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1686,6 +1773,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AlertSettingsBody */
+        AlertSettingsBody: {
+            /** @description 阈值覆盖（只更新传入项） */
+            thresholds?: components["schemas"]["ThresholdsBody"] | null;
+            /** @description 通知渠道开关（只更新传入项） */
+            channels?: components["schemas"]["ChannelsBody"] | null;
+        };
+        /** ChannelsBody */
+        ChannelsBody: {
+            /**
+             * Wecom Enabled
+             * @description 是否启用企业微信机器人推送
+             */
+            wecom_enabled?: boolean | null;
+            /**
+             * Webhook Enabled
+             * @description 是否启用通用 Webhook 推送
+             */
+            webhook_enabled?: boolean | null;
+        };
         /** ConsentIn */
         ConsentIn: {
             /**
@@ -1784,6 +1891,25 @@ export interface components {
              */
             memory_type?: string | null;
         };
+        /** MuteBody */
+        MuteBody: {
+            /**
+             * Minutes
+             * @description 静默时长（分钟），未传 until 时生效，默认 60
+             */
+            minutes?: number | null;
+            /**
+             * Until
+             * @description 静默截止时间（ISO8601，优先于 minutes）
+             */
+            until?: string | null;
+            /**
+             * Reason
+             * @description 静默原因（如：计划维护/演练）
+             * @default
+             */
+            reason: string;
+        };
         /** PrivacyRequestIn */
         PrivacyRequestIn: {
             /**
@@ -1820,6 +1946,34 @@ export interface components {
              * @description 法定理由（必填）
              */
             reason: string;
+        };
+        /** ThresholdsBody */
+        ThresholdsBody: {
+            /**
+             * Satisfaction Min Samples
+             * @description 满意度告警最小样本数
+             */
+            satisfaction_min_samples?: number | null;
+            /**
+             * Satisfaction Min Rate
+             * @description 满意度告警阈值（低于触发）
+             */
+            satisfaction_min_rate?: number | null;
+            /**
+             * Guardrail Block Min Samples
+             * @description 护栏拦截率最小样本数
+             */
+            guardrail_block_min_samples?: number | null;
+            /**
+             * Guardrail Block Rate
+             * @description 护栏拦截率告警阈值（高于触发）
+             */
+            guardrail_block_rate?: number | null;
+            /**
+             * Queue Backlog Threshold
+             * @description 会话队列积压阈值（条）
+             */
+            queue_backlog_threshold?: number | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2626,6 +2780,40 @@ export interface operations {
                 };
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    current_tenant_stores_api_v1_admin_stores_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -3851,7 +4039,191 @@ export interface operations {
         parameters: {
             query?: {
                 status?: string | null;
+                /** @description 按告警类型筛选 */
+                alert_type?: string | null;
                 limit?: number;
+                /** @description 分页偏移量 */
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_get_alert_settings_api_v1_admin_alerts_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_save_alert_settings_api_v1_admin_alerts_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_mute_alerts_api_v1_admin_alerts_mute_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MuteBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_unmute_alerts_api_v1_admin_alerts_mute_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_alert_stats_api_v1_admin_alerts_stats_get: {
+        parameters: {
+            query?: {
+                days?: number;
             };
             header?: {
                 authorization?: string | null;
@@ -3928,6 +4300,44 @@ export interface operations {
             path: {
                 alert_id: number;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_review_insights_api_v1_admin_reviews_insights_get: {
+        parameters: {
+            query?: {
+                /** @description 门店 ID；不填为全部门店 */
+                store_id?: number | null;
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-access-token"?: string | null;
+            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;

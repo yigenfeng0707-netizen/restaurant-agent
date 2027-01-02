@@ -565,3 +565,26 @@
   - 管理后台 `/api/v1/admin/alerts`：列表（状态筛选+计数）、确认（写审计 alert.ack）、
     立即评估（写审计 alert.evaluate）；admin-web 新增「监控告警」页；前端 3 例测试、后端 4 例测试
 - ✅ OpenAPI 重导出（96 路径 / 108 操作）+ admin-web/src/api/schema.d.ts 契约类型同步
+
+### 阶段 5：告警配置化与运营增强（2027-01-02）✅
+
+- ✅ 告警配置持久化 `alert_settings`（迁移 202701020200）：阈值覆盖（满意度样本/阈值、护栏拦截样本/阈值、队列积压阈值）、
+  通知渠道开关（企业微信机器人 / 通用 Webhook）；`GET/PUT /api/v1/admin/alerts/settings`（写审计 `alert.settings_update`）
+- ✅ 通知渠道扩展：`RA_ALERT_WEBHOOK_URL` 通用 Webhook（POST JSON）、`RA_WECOM_MENTION_MOBILES` 企业微信 @负责人
+  （text 消息 `mentioned_mobile_list`）；告警评估业务检查读取 DB 阈值覆盖，未配置时回落环境变量默认值
+- ✅ 静默/维护窗口：`POST/DELETE /api/v1/admin/alerts/mute`（按分钟或截止时间，写审计 `alert.mute`/`alert.unmute`）；
+  静默期内告警仍落库计数但不推送渠道通知，恢复通知同样静默
+- ✅ 告警趋势与分页：`GET /api/v1/admin/alerts/stats?days=14`（每日新增/恢复 + 按类型汇总），
+  列表支持 `alert_type` 筛选与 `offset` 分页；admin-web「监控告警」页新增配置表单、静默窗口、趋势柱图、分页与 CSV 导出
+- ✅ 管理后台体验：`GET /api/v1/admin/stores` 当前租户门店列表 + `StoreSelect` 门店下拉（无数据回落手动输入）；
+  助手反馈点踩难例 / 告警列表 / 差评列表前端 CSV 导出（Blob + BOM）
+- ✅ 发布流程健壮性：`deploy/Dockerfile` 增加 pip 超时/重试（`PIP_DEFAULT_TIMEOUT=60`、`PIP_RETRIES=5`）与 npm
+  超时/重试参数；`deploy-ecs.sh` 单次构建超时（`BUILD_TIMEOUT_SEC=900`）且主镜像源失败/超时自动切换备用源
+  （清华 PyPI + npmjs）重试，构建失败不切换线上容器；`release.sh` 标注为本地/预发灰度演练并支持 `RELEASE_SKIP_WINDOW=1`
+- ✅ Prompt 层加固：`TOOL_AGENT` / `TOOL_AGENT_OWNER` 明确「未实际调用工具并拿到成功结果（或未生成提案）前，
+  不得声称已提交/已完成/已退款/已预订/已改价/已发券等」；评测集 PROMPT 契约同步校验
+- ✅ 业务延伸：提案类型扩展 `discount`（顾客投诉申请优惠/补偿 → 店长确认 → 确定性生成优惠券码 `DISC-{store}-{id}`，
+  金额不得超过订单实付；小程序提案页支持展示与结果文案；幻觉守卫补充优惠/补偿声明模式）；
+  差评回复效果统计 `GET /api/v1/admin/reviews/insights`（回复率/差评回复率/平台拆分/每日趋势/平均回复时长/最近差评）+
+  admin-web 新增「评价回复」页（门店筛选、趋势、CSV 导出）
+- ✅ 测试与契约：后端 378 例通过、前端 27 例通过、评测 26/26；OpenAPI 重导出（101 路径 / 115 操作）

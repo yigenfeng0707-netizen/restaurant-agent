@@ -150,6 +150,10 @@ class Settings(BaseSettings):
 
     # ---- 监控告警 ----
     wecom_webhook_url: str = ""   # 企业微信机器人
+    # 通用 Webhook 通知渠道（POST JSON：{level,title,detail,time}；与企微可同时启用）
+    alert_webhook_url: str = ""
+    # 企业微信 @负责人：逗号分隔手机号（配置后改用 text 消息携带 mentioned_mobile_list）
+    wecom_mention_mobiles: str = ""
     metrics_retention_days: int = 90
     # 业务/质量告警阈值（P15 告警闭环）
     alert_satisfaction_min_samples: int = 5     # 满意度告警最小样本数（近 7 天）

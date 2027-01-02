@@ -1355,6 +1355,73 @@
         }
       }
     },
+    "/api/v1/admin/stores": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "当前租户门店列表（管理后台门店下拉选择）",
+        "operationId": "current_tenant_stores_api_v1_admin_stores_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Current Tenant Stores Api V1 Admin Stores Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/stores/{store_id}": {
       "patch": {
         "tags": [
@@ -3942,7 +4009,7 @@
         "tags": [
           "admin-alerts"
         ],
-        "summary": "告警列表（平台级 + 本租户，支持状态筛选与计数）",
+        "summary": "告警列表（平台级 + 本租户，支持状态/类型筛选、分页与计数）",
         "operationId": "admin_list_alerts_api_v1_admin_alerts_get",
         "parameters": [
           {
@@ -3963,6 +4030,25 @@
             }
           },
           {
+            "name": "alert_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按告警类型筛选",
+              "title": "Alert Type"
+            },
+            "description": "按告警类型筛选"
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -3973,6 +4059,19 @@
               "default": 50,
               "title": "Limit"
             }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "分页偏移量",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "分页偏移量"
           },
           {
             "name": "authorization",
@@ -4016,6 +4115,369 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Admin List Alerts Api V1 Admin Alerts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/alerts/settings": {
+      "get": {
+        "tags": [
+          "admin-alerts"
+        ],
+        "summary": "告警配置（阈值/通知渠道/静默窗口）",
+        "operationId": "admin_get_alert_settings_api_v1_admin_alerts_settings_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Admin Get Alert Settings Api V1 Admin Alerts Settings Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin-alerts"
+        ],
+        "summary": "保存告警配置（阈值/通知渠道，写审计）",
+        "operationId": "admin_save_alert_settings_api_v1_admin_alerts_settings_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertSettingsBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Admin Save Alert Settings Api V1 Admin Alerts Settings Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/alerts/mute": {
+      "post": {
+        "tags": [
+          "admin-alerts"
+        ],
+        "summary": "设置告警静默/维护窗口（期间不推送，仍落库计数；写审计）",
+        "operationId": "admin_mute_alerts_api_v1_admin_alerts_mute_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MuteBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Admin Mute Alerts Api V1 Admin Alerts Mute Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin-alerts"
+        ],
+        "summary": "解除告警静默窗口（写审计）",
+        "operationId": "admin_unmute_alerts_api_v1_admin_alerts_mute_delete",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Admin Unmute Alerts Api V1 Admin Alerts Mute Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/alerts/stats": {
+      "get": {
+        "tags": [
+          "admin-alerts"
+        ],
+        "summary": "告警趋势统计（近 N 天每日新增/恢复 + 按类型汇总）",
+        "operationId": "admin_alert_stats_api_v1_admin_alerts_stats_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 90,
+              "minimum": 1,
+              "default": 14,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Admin Alert Stats Api V1 Admin Alerts Stats Get"
                 }
               }
             }
@@ -4159,6 +4621,104 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Admin Ack Alert Api V1 Admin Alerts  Alert Id  Ack Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reviews/insights": {
+      "get": {
+        "tags": [
+          "admin-reviews"
+        ],
+        "summary": "差评回复效果统计（回复率/平台拆分/每日趋势/最近差评）",
+        "operationId": "admin_review_insights_api_v1_admin_reviews_insights_get",
+        "parameters": [
+          {
+            "name": "store_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "门店 ID；不填为全部门店",
+              "title": "Store Id"
+            },
+            "description": "门店 ID；不填为全部门店"
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 180,
+              "minimum": 1,
+              "default": 30,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-access-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Access-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Admin Review Insights Api V1 Admin Reviews Insights Get"
                 }
               }
             }
@@ -7816,6 +8376,64 @@
   },
   "components": {
     "schemas": {
+      "AlertSettingsBody": {
+        "properties": {
+          "thresholds": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThresholdsBody"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "阈值覆盖（只更新传入项）"
+          },
+          "channels": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChannelsBody"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "通知渠道开关（只更新传入项）"
+          }
+        },
+        "type": "object",
+        "title": "AlertSettingsBody"
+      },
+      "ChannelsBody": {
+        "properties": {
+          "wecom_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wecom Enabled",
+            "description": "是否启用企业微信机器人推送"
+          },
+          "webhook_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Enabled",
+            "description": "是否启用通用 Webhook 推送"
+          }
+        },
+        "type": "object",
+        "title": "ChannelsBody"
+      },
       "ConsentIn": {
         "properties": {
           "store_id": {
@@ -7999,6 +8617,46 @@
         ],
         "title": "MemoryUpdateBody"
       },
+      "MuteBody": {
+        "properties": {
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10080.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes",
+            "description": "静默时长（分钟），未传 until 时生效，默认 60"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until",
+            "description": "静默截止时间（ISO8601，优先于 minutes）"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Reason",
+            "description": "静默原因（如：计划维护/演练）",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "MuteBody"
+      },
       "PrivacyRequestIn": {
         "properties": {
           "request_type": {
@@ -8074,6 +8732,82 @@
           "reason"
         ],
         "title": "RejectIn"
+      },
+      "ThresholdsBody": {
+        "properties": {
+          "satisfaction_min_samples": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Satisfaction Min Samples",
+            "description": "满意度告警最小样本数"
+          },
+          "satisfaction_min_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Satisfaction Min Rate",
+            "description": "满意度告警阈值（低于触发）"
+          },
+          "guardrail_block_min_samples": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Block Min Samples",
+            "description": "护栏拦截率最小样本数"
+          },
+          "guardrail_block_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Block Rate",
+            "description": "护栏拦截率告警阈值（高于触发）"
+          },
+          "queue_backlog_threshold": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Backlog Threshold",
+            "description": "会话队列积压阈值（条）"
+          }
+        },
+        "type": "object",
+        "title": "ThresholdsBody"
       },
       "ValidationError": {
         "properties": {

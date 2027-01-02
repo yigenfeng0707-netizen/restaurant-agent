@@ -81,9 +81,13 @@ describe("admin-web 助手反馈与长期记忆", () => {
   });
 
   it("反馈汇总：导出难例 YAML 草稿弹窗", async () => {
-    GET.mockResolvedValueOnce({ data: SUMMARY } as never).mockResolvedValueOnce({
-      data: { days: 7, count: 1, yaml: "cases:\n  - id: FEEDBACK-9\n    type: intent" },
-    } as never);
+    GET.mockImplementation((async (path: string) => {
+      if (path === "/api/v1/admin/assistant/feedback/hard-cases/export") {
+        return { data: { days: 7, count: 1, yaml: "cases:\n  - id: FEEDBACK-9\n    type: intent" } };
+      }
+      if (path === "/api/v1/admin/stores") return { data: { items: [] } };
+      return { data: SUMMARY };
+    }) as never);
     const user = userEvent.setup();
     render(<AssistantFeedback />);
     await screen.findByText("差评几条");
@@ -92,6 +96,31 @@ describe("admin-web 助手反馈与长期记忆", () => {
     expect(GET).toHaveBeenLastCalledWith(
       "/api/v1/admin/assistant/feedback/hard-cases/export",
       { params: { query: { store_id: 1, days: 7 } } },
+    );
+  });
+
+  it("反馈汇总：门店下拉选择切换门店", async () => {
+    GET.mockImplementation((async (path: string) => {
+      if (path === "/api/v1/admin/stores") {
+        return {
+          data: {
+            items: [
+              { id: 1, name: "总店", status: "active" },
+              { id: 2, name: "分店", status: "active" },
+            ],
+          },
+        };
+      }
+      return { data: SUMMARY };
+    }) as never);
+    const user = userEvent.setup();
+    render(<AssistantFeedback />);
+    const select = await screen.findByLabelText("门店");
+    await user.selectOptions(select, "2");
+    await waitFor(() =>
+      expect(GET).toHaveBeenLastCalledWith("/api/v1/admin/assistant/feedback/summary", {
+        params: { query: { store_id: 2, days: 7 } },
+      }),
     );
   });
 
@@ -111,7 +140,11 @@ describe("admin-web 助手反馈与长期记忆", () => {
       }),
     );
     expect(await screen.findByText("已删除，并写入审计日志")).toBeInTheDocument();
-    await waitFor(() => expect(GET).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        GET.mock.calls.filter((c) => c[0] === "/api/v1/admin/assistant/memories").length,
+      ).toBe(2),
+    );
   });
 
   it("长期记忆：取消确认不调用删除", async () => {
@@ -146,7 +179,11 @@ describe("admin-web 助手反馈与长期记忆", () => {
       }),
     );
     expect(await screen.findByText("已新增记忆，并写入审计日志")).toBeInTheDocument();
-    await waitFor(() => expect(GET).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        GET.mock.calls.filter((c) => c[0] === "/api/v1/admin/assistant/memories").length,
+      ).toBe(2),
+    );
   });
 
   it("长期记忆：编辑内容并写回", async () => {

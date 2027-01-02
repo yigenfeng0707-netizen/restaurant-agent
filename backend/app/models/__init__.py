@@ -15,6 +15,7 @@ from app.models.ai import (
 )
 from app.models.audit import (
     Alert,
+    AlertSetting,
     AuditLog,
     IdempotencyKey,
     PendingAction,
@@ -64,7 +65,7 @@ from app.models.tenant import (
 from app.models.trade import Order, OrderItem, Review
 
 __all__ = [
-    "ActionProposal", "AgentFeedback", "AgentMemory", "AgentReply", "Alert", "AuditLog", "Briefing", "Customer", "DailyMetric",
+    "ActionProposal", "AgentFeedback", "AgentMemory", "AgentReply", "Alert", "AlertSetting", "AuditLog", "Briefing", "Customer", "DailyMetric",
     "DialogLog", "EncryptionKey", "ForecastAccuracy", "GuardrailAudit", "GuardrailRule",
     "IdempotencyKey", "Intent", "IntentRule", "Invoice", "KbChunk", "KbDocument",
     "KbImportBatch", "KbVersion", "LlmModel", "LlmRoute", "LlmUsageLog", "MenuItem",

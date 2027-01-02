@@ -1,10 +1,15 @@
 # ---- 管理后台 SPA 构建（React + Vite + TS，spec 07）----
 FROM node:22-alpine AS admin-builder
-# 构建期可切换 npm 镜像（国内 ECS 用 npmmirror 加速）
+# 构建期可切换 npm 镜像（国内 ECS 用 npmmirror 加速）与网络重试参数
 ARG NPM_REGISTRY=https://registry.npmjs.org
+ARG NPM_FETCH_TIMEOUT=60000
+ARG NPM_FETCH_RETRIES=3
 WORKDIR /admin-web
 COPY admin-web/package*.json ./
-RUN npm config set registry "${NPM_REGISTRY}" && npm ci --no-audit --no-fund
+RUN npm config set registry "${NPM_REGISTRY}" \
+    && npm config set fetch-timeout "${NPM_FETCH_TIMEOUT}" \
+    && npm config set fetch-retries "${NPM_FETCH_RETRIES}" \
+    && npm ci --no-audit --no-fund
 COPY admin-web/ ./
 RUN npm run build
 
@@ -12,9 +17,12 @@ RUN npm run build
 # ---- 基础镜像 ----
 FROM python:3.12-slim AS builder
 
-# 构建期可切换 PyPI 镜像（国内 ECS 用阿里云镜像加速）
+# 构建期可切换 PyPI 镜像（国内 ECS 用阿里云镜像加速）与超时/重试参数
 ARG PIP_INDEX_URL=https://pypi.org/simple
-ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_INDEX_URL=${PIP_INDEX_URL}
+ARG PIP_DEFAULT_TIMEOUT=60
+ARG PIP_RETRIES=5
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_INDEX_URL=${PIP_INDEX_URL} PIP_DEFAULT_TIMEOUT=${PIP_DEFAULT_TIMEOUT} PIP_RETRIES=${PIP_RETRIES}
 WORKDIR /build
 
 COPY backend/pyproject.toml ./

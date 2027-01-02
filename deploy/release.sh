@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # 发布脚本（spec 06 §2 / P9）：发布窗口守卫 + 灰度（10%→24h→全量）+ 回滚入口。
 #
+# 说明：生产 ECS（https://restaurant.opcopcos.cn）的自动/手动发布请使用 deploy/deploy-ecs.sh
+#       （含 DB 备份、镜像构建源回退、迁移、健康检查与失败自动回滚）；本脚本用于本地/预发
+#       compose 环境的发布窗口守卫与灰度演练。RELEASE_SKIP_WINDOW=1 可跳过窗口守卫（演练用）。
+#
 # 用法：
 #   deploy/release.sh <tag>        # 阶段 1：构建 + 起容器 + 拨测 + 开灰度
 #   deploy/release.sh full <tag>   # 阶段 2：灰度观察 ≥24h 无告警后全量
@@ -18,6 +22,10 @@ now_weekday=$(date +%u)   # 1=周一 ... 7=周日
 now_hour=$(date +%H)
 
 guard_window() {
+  if [[ "${RELEASE_SKIP_WINDOW:-0}" == "1" ]]; then
+    echo "⚠️ RELEASE_SKIP_WINDOW=1：跳过发布窗口守卫（仅限演练/紧急发布）"
+    return 0
+  fi
   if [[ "$now_weekday" != "2" && "$now_weekday" != "4" ]]; then
     echo "⛔ 发布窗口守卫：仅周二/周四可发布（今天周$now_weekday）。紧急发布请 deploy/release.sh force <tag>" >&2
     exit 1

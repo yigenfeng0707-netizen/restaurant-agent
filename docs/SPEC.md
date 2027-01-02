@@ -144,3 +144,12 @@
   admin-web「监控告警」页支持列表/确认/立即评估（`/api/v1/admin/alerts/*`）。
   管理后台 admin-web 提供「助手反馈」与「长期记忆」页面（`/api/v1/admin/assistant/*`，租户隔离 + 写操作审计）：
   难例可导出为待归因 YAML 草稿（人工补齐 `expected_*` 后回流评测集），记忆支持手动新增/编辑/删除。
+- **告警配置化与运营增强（阶段 5）**：`alert_settings` 持久化阈值覆盖与通知渠道开关；通用 Webhook
+  （`RA_ALERT_WEBHOOK_URL`）与企业微信 @负责人（`RA_WECOM_MENTION_MOBILES`）渠道；静默/维护窗口
+  （期内落库计数不推送，`/api/v1/admin/alerts/mute`）；告警趋势统计（`/api/v1/admin/alerts/stats`）、
+  列表类型筛选/分页、admin-web 配置表单/静默/趋势/CSV 导出；`/api/v1/admin/stores` 门店下拉选择。
+- **业务延伸（阶段 5）**：提案类型扩展 `discount`（优惠/补偿申请 → 店长确认 → 确定性优惠券码，金额不超订单实付）；
+  差评回复效果统计 `/api/v1/admin/reviews/insights`（回复率/平台拆分/每日趋势/平均回复时长/最近差评）+
+  admin-web「评价回复」页；Prompt 增加“未实际调用工具/未生成提案前不得声称已执行动作”规则并纳入评测契约。
+- **发布流程健壮性（阶段 5）**：Docker 构建 pip/npm 超时与重试参数；ECS 发布单次构建超时并支持主/备镜像源
+  自动切换（阿里云/清华 PyPI、npmmirror/npmjs），构建失败保留线上旧容器。

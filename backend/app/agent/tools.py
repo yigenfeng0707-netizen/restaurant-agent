@@ -47,6 +47,12 @@ class ProposeRefundArgs(BaseModel):
     amount: float | None = Field(None, gt=0, description="退款金额，不填为全额退款")
 
 
+class ProposeDiscountArgs(BaseModel):
+    amount: float = Field(..., gt=0, le=10000, description="申请优惠/补偿金额（元），不得超过订单实付")
+    reason: str = Field(..., min_length=1, max_length=120, description="申请原因，如出餐慢/菜品问题")
+    note: str = Field("", max_length=120, description="补充说明")
+
+
 class DateArgs(BaseModel):
     date: str = Field(
         "", max_length=10, description="日期 YYYY-MM-DD；不填取默认（简报默认昨日，备货默认次日）"
@@ -298,6 +304,63 @@ async def _propose_refund(ctx: ToolContext, args: ProposeRefundArgs) -> dict[str
     }
 
 
+async def _propose_discount(ctx: ToolContext, args: ProposeDiscountArgs) -> dict[str, Any]:
+    """提交优惠/补偿申请（待店长审核，不直接发券或改价）。"""
+    from sqlalchemy import select
+
+    from app.agent.context import _load_customer_id
+    from app.db.session import AsyncSessionFactory
+    from app.models.trade import Order
+    from app.service.proposal_svc import create_proposal
+
+    customer_id = await _load_customer_id(ctx.tenant_id, ctx.store_id, ctx.customer_hash)
+    if customer_id is None:
+        return {"error": "no_order", "message": "未找到该顾客的订单"}
+    async with AsyncSessionFactory() as session:
+        order = (
+            await session.execute(
+                select(Order)
+                .where(
+                    Order.tenant_id == ctx.tenant_id,
+                    Order.store_id == ctx.store_id,
+                    Order.customer_id == customer_id,
+                    Order.status.in_(("paid", "cooking", "delivered", "completed")),
+                )
+                .order_by(Order.placed_at.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+    if order is None:
+        return {"error": "no_order", "message": "未找到可申请优惠的订单"}
+    pay_amount = float(order.pay_amount or 0)
+    amount = round(float(args.amount), 2)
+    if pay_amount <= 0 or amount > pay_amount:
+        return {
+            "error": "invalid_amount",
+            "message": f"优惠金额需在 0~{pay_amount:.2f} 元之间（不超过订单实付）",
+        }
+    payload = {
+        "order_id": order.id,
+        "order_no": order.platform_order_id,
+        "pay_amount": round(pay_amount, 2),
+        "discount_amount": amount,
+        "reason": args.reason,
+        "note": args.note,
+    }
+    proposal = await create_proposal(
+        tenant_id=ctx.tenant_id,
+        store_id=ctx.store_id,
+        action_type="discount",
+        payload=payload,
+        customer_hash=ctx.customer_hash,
+    )
+    return {
+        "proposal_id": proposal["id"],
+        "status": "pending_owner_confirm",
+        "message": "优惠/补偿申请已记录，待店长审核确认后发放",
+    }
+
+
 # ---- 店主侧经营工具（brief_query / stock_query / ops_query 工具循环） ----
 
 
@@ -494,6 +557,16 @@ register_tool(
         roles=frozenset({CUSTOMER}),
         kind="proposal",
         handler=_propose_refund,
+    )
+)
+register_tool(
+    ToolSpec(
+        name="propose_discount",
+        description="顾客投诉要求补偿/优惠时提交优惠申请（金额不超过订单实付），交由店长审核确认后发券，不会直接改价或发券。",
+        args_model=ProposeDiscountArgs,
+        roles=frozenset({CUSTOMER}),
+        kind="proposal",
+        handler=_propose_discount,
     )
 )
 register_tool(

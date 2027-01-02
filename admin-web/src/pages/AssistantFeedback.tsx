@@ -3,8 +3,10 @@ import { client, unwrap } from "../api/client";
 import type { FeedbackSummary, HardCaseExport } from "../api/types";
 import { Kpi } from "../components/Charts";
 import { Modal } from "../components/Modal";
+import { StoreSelect } from "../components/StoreSelect";
 import { Table } from "../components/Table";
 import { useAsync } from "../hooks/useAsync";
+import { buildCsv, downloadCsv } from "../utils/csv";
 
 const REASON_LABEL: Record<string, string> = {
   wrong_data: "数据错误",
@@ -59,6 +61,24 @@ export function AssistantFeedback() {
     }
   }
 
+  function exportCsv() {
+    const rows = data.data?.hard_cases ?? [];
+    if (rows.length === 0) return;
+    const csv = buildCsv(rows, [
+      { title: "ID", value: (r) => r.id },
+      { title: "用户问题", value: (r) => r.text },
+      { title: "助手回复", value: (r) => r.reply },
+      { title: "意图", value: (r) => r.intent },
+      { title: "技能", value: (r) => r.skill },
+      { title: "原因", value: (r) => REASON_LABEL[r.reason] ?? r.reason },
+      { title: "时间", value: (r) => r.created_at ?? "" },
+    ]);
+    downloadCsv(
+      `feedback-hard-cases-store${storeId}-${new Date().toISOString().slice(0, 10)}.csv`,
+      csv,
+    );
+  }
+
   const d = data.data;
 
   return (
@@ -66,15 +86,7 @@ export function AssistantFeedback() {
       <h2>助手反馈汇总</h2>
       <div className="card">
         <div className="row">
-          <div>
-            <label htmlFor="af-store">门店 ID</label>
-            <input
-              id="af-store"
-              type="number"
-              value={storeId}
-              onChange={(e) => setStoreId(e.target.value)}
-            />
-          </div>
+          <StoreSelect id="af-store" value={storeId} onChange={setStoreId} />
           <div>
             <label htmlFor="af-days">统计窗口</label>
             <select id="af-days" value={days} onChange={(e) => setDays(e.target.value)}>
@@ -89,6 +101,11 @@ export function AssistantFeedback() {
           <div className="shrink">
             <button className="ghost" onClick={() => void openExport()}>
               导出难例 YAML
+            </button>
+          </div>
+          <div className="shrink">
+            <button className="ghost" onClick={exportCsv}>
+              导出难例 CSV
             </button>
           </div>
           <div className="note">

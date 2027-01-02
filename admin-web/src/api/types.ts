@@ -2,6 +2,7 @@
 
 export interface MeInfo {
   user_id: number;
+  tenant_id?: number | null;
   name?: string | null;
   phone_mac?: string | null;
   role?: string | null;
@@ -204,9 +205,108 @@ export interface AlertListResp {
   items: AlertItem[];
   counts: AlertCounts;
   total: number;
+  offset?: number;
+  limit?: number;
 }
 
 export interface AlertEvaluateResp {
   fired: string[];
   resolved: string[];
+}
+
+export interface AlertThresholds {
+  satisfaction_min_samples: number;
+  satisfaction_min_rate: number;
+  guardrail_block_min_samples: number;
+  guardrail_block_rate: number;
+  queue_backlog_threshold: number;
+}
+
+export interface AlertChannels {
+  wecom_enabled: boolean;
+  webhook_enabled: boolean;
+}
+
+export interface AlertSettings {
+  thresholds: AlertThresholds;
+  channels: AlertChannels;
+  mute_until?: string | null;
+  mute_reason?: string;
+  muted: boolean;
+  updated_at?: string | null;
+  updated_by?: number | null;
+  defaults: { thresholds: AlertThresholds; channels: AlertChannels };
+}
+
+export interface AlertStatsDaily {
+  date: string;
+  day: string;
+  fired: number;
+  resolved: number;
+}
+
+export interface AlertStatsByType {
+  alert_type: string;
+  count: number;
+  open: number;
+  resolved: number;
+}
+
+export interface AlertStats {
+  days: number;
+  daily: AlertStatsDaily[];
+  by_type: AlertStatsByType[];
+  totals: { fired: number; resolved: number };
+}
+
+export interface ReviewInsightsOverview {
+  total: number;
+  bad: number;
+  replied: number;
+  ignored: number;
+  pending: number;
+  bad_replied: number;
+  bad_reply_rate: number | null;
+  reply_rate: number | null;
+  avg_rating: number | null;
+  avg_reply_hours: number | null;
+}
+
+export interface ReviewPlatformStat {
+  platform: string;
+  total: number;
+  bad: number;
+  replied: number;
+  bad_replied: number;
+  bad_reply_rate: number | null;
+}
+
+export interface ReviewDailyStat {
+  date: string;
+  day: string;
+  total: number;
+  bad: number;
+  replied: number;
+  bad_replied: number;
+}
+
+export interface ReviewBadItem {
+  id: number;
+  store_id: number;
+  platform: string;
+  rating: number;
+  content: string;
+  reply_status: string;
+  reply_content?: string | null;
+  synced_at?: string | null;
+  replied_at?: string | null;
+}
+
+export interface ReviewInsights {
+  days: number;
+  store_id: number | null;
+  overview: ReviewInsightsOverview;
+  by_platform: ReviewPlatformStat[];
+  daily: ReviewDailyStat[];
+  recent_bad: ReviewBadItem[];
 }

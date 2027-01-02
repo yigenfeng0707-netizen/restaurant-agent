@@ -25,7 +25,7 @@ from app.service.audit_svc import write_audit
 
 logger = get_logger("app.service.proposal")
 
-ALLOWED_TYPES = frozenset({"reservation", "refund", "purchase_order"})
+ALLOWED_TYPES = frozenset({"reservation", "refund", "purchase_order", "discount"})
 
 
 def _to_dict(p: ActionProposal) -> dict[str, Any]:
@@ -235,6 +235,41 @@ async def _execute_purchase_order(proposal: ActionProposal) -> dict[str, Any]:
     }
 
 
+async def _execute_discount(proposal: ActionProposal) -> dict[str, Any]:
+    """优惠/补偿申请执行器：校验金额与原因 → 生成确定性优惠券码（由店长核销）。"""
+    payload = proposal.payload or {}
+    try:
+        amount = round(float(payload.get("discount_amount")), 2)
+    except (TypeError, ValueError):
+        return {"status": "failed", "reason": "invalid_amount"}
+    pay_amount = payload.get("pay_amount")
+    reason = str(payload.get("reason") or "").strip()
+    if amount <= 0:
+        return {"status": "failed", "reason": "invalid_amount"}
+    if pay_amount is not None:
+        try:
+            if amount > float(pay_amount) + 1e-6:
+                return {"status": "failed", "reason": "amount_exceeds_order"}
+        except (TypeError, ValueError):
+            return {"status": "failed", "reason": "invalid_amount"}
+    if not reason:
+        return {"status": "failed", "reason": "missing_reason"}
+    coupon_code = f"DISC-{proposal.store_id}-{proposal.id}"
+    order_no = str(payload.get("order_no") or "")
+    return {
+        "status": "approved",
+        "type": "discount",
+        "coupon_code": coupon_code,
+        "discount_amount": amount,
+        "order_no": order_no,
+        "reason": reason,
+        "summary": (
+            f"优惠券 {coupon_code} 已生成：{amount:.2f} 元"
+            + (f"（订单 {order_no}）" if order_no else "")
+        ),
+    }
+
+
 async def _execute(proposal: ActionProposal) -> dict[str, Any]:
     if proposal.action_type == "reservation":
         payload = proposal.payload or {}
@@ -249,6 +284,8 @@ async def _execute(proposal: ActionProposal) -> dict[str, Any]:
         return await _execute_refund(proposal)
     if proposal.action_type == "purchase_order":
         return await _execute_purchase_order(proposal)
+    if proposal.action_type == "discount":
+        return await _execute_discount(proposal)
     return {"status": "failed", "reason": "unknown_action_type"}
 
 

@@ -12,6 +12,7 @@ import { KnowledgeBase } from "./pages/KnowledgeBase";
 import { Login } from "./pages/Login";
 import { LoginAnalytics } from "./pages/LoginAnalytics";
 import { Quota } from "./pages/Quota";
+import { ReviewInsightsPage } from "./pages/ReviewInsights";
 import { Scripts } from "./pages/Scripts";
 import { Tenants } from "./pages/Tenants";
 
@@ -39,6 +40,7 @@ export function App() {
           <Route path="/assistant-feedback" element={<AssistantFeedback />} />
           <Route path="/assistant-memories" element={<AssistantMemories />} />
           <Route path="/alerts" element={<MonitoringAlerts />} />
+          <Route path="/review-insights" element={<ReviewInsightsPage />} />
           <Route path="/audit" element={<AuditLogs />} />
           <Route path="/gray" element={<Gray />} />
           <Route path="*" element={<Navigate to="/tenants" replace />} />

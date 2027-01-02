@@ -13,6 +13,7 @@ const NAV = [
   { to: "/assistant-feedback", label: "助手反馈" },
   { to: "/assistant-memories", label: "长期记忆" },
   { to: "/alerts", label: "监控告警" },
+  { to: "/review-insights", label: "评价回复" },
   { to: "/audit", label: "审计日志" },
   { to: "/gray", label: "灰度门店" },
 ];

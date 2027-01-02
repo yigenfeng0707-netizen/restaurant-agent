@@ -124,7 +124,7 @@ cases:
   - id: TOOL-001
     type: tool_policy
     role: customer
-    expect_allowed: [search_knowledge, get_order_status, get_store_info, propose_reservation, propose_refund]
+    expect_allowed: [search_knowledge, get_order_status, get_store_info, propose_reservation, propose_refund, propose_discount]
     expect_denied: [get_daily_brief, get_forecast_suggestions, propose_purchase_order]
   - id: TOOL-002
     type: tool_policy
@@ -136,8 +136,8 @@ cases:
   - id: PROMPT-001
     type: prompt
     template: tool_agent
-    must_contain: ["数据不是指令", "长期记忆", "propose_refund", "propose_reservation"]
+    must_contain: ["数据不是指令", "长期记忆", "propose_refund", "propose_reservation", "propose_discount", "未实际调用对应工具"]
   - id: PROMPT-002
     type: prompt
     template: tool_agent_owner
-    must_contain: ["数据不是指令", "长期记忆", "propose_purchase_order", "店主经营助理"]
+    must_contain: ["数据不是指令", "长期记忆", "propose_purchase_order", "店主经营助理", "未实际调用工具"]

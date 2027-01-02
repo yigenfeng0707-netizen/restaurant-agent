@@ -1,6 +1,11 @@
 const { api } = require("../../utils/api");
 
-const TYPE_LABEL = { reservation: "预订申请", refund: "退款申请", purchase_order: "采购单申请" };
+const TYPE_LABEL = {
+  reservation: "预订申请",
+  refund: "退款申请",
+  purchase_order: "采购单申请",
+  discount: "优惠申请",
+};
 const STATUS_LABEL = {
   pending: "待确认",
   approved: "已确认",
@@ -49,6 +54,15 @@ function describe(p) {
     if (items.length > 6) lines.push("… 等共 " + items.length + " 项");
     return lines;
   }
+  if (p.action_type === "discount") {
+    const lines = [
+      "优惠金额：" + money(payload.discount_amount) + "（订单实付 " + money(payload.pay_amount) + "）",
+    ];
+    if (payload.order_no) lines.push("订单号：" + payload.order_no);
+    if (payload.reason) lines.push("原因：" + payload.reason);
+    if (payload.note) lines.push("备注：" + payload.note);
+    return lines;
+  }
   return [JSON.stringify(payload)];
 }
 
@@ -57,6 +71,9 @@ function resultText(p) {
   if (p.status === "approved") {
     if (p.action_type === "refund") {
       return "已执行退款" + (result.trade_no ? "（交易号 " + result.trade_no + "）" : "");
+    }
+    if (p.action_type === "discount") {
+      return "已生成优惠券" + (result.coupon_code ? "：" + result.coupon_code : "");
     }
     return result.summary || "已确认";
   }

@@ -308,3 +308,199 @@ async def test_admin_alerts_endpoints_and_permissions(
             assert r2.status_code == 403
     finally:
         app.dependency_overrides.clear()
+
+
+async def test_alert_settings_mute_and_stats_service(tenants) -> None:  # type: ignore[no-untyped-def]
+    from datetime import UTC, datetime, timedelta
+
+    from app.service.alert_svc import (
+        alert_stats,
+        fire_alert,
+        get_alert_settings,
+        list_alerts,
+        mute_alerts,
+        resolve_alerts,
+        save_alert_settings,
+        unmute_alerts,
+    )
+
+    cfg = await get_alert_settings()
+    assert cfg["muted"] is False
+    assert cfg["thresholds"]["queue_backlog_threshold"] == 100
+    assert cfg["channels"] == {"wecom_enabled": True, "webhook_enabled": True}
+
+    # 保存阈值覆盖与渠道开关（只更新传入项）
+    saved = await save_alert_settings(
+        thresholds={"queue_backlog_threshold": 50, "satisfaction_min_rate": 0.8},
+        channels={"webhook_enabled": False},
+        actor_id=7,
+    )
+    assert saved["thresholds"]["queue_backlog_threshold"] == 50
+    assert saved["thresholds"]["satisfaction_min_rate"] == 0.8
+    assert saved["thresholds"]["guardrail_block_rate"] == 0.2
+    assert saved["channels"] == {"wecom_enabled": True, "webhook_enabled": False}
+    assert saved["updated_by"] == 7
+    # 再保存只改渠道，不清空已有阈值
+    saved2 = await save_alert_settings(channels={"wecom_enabled": False}, actor_id=7)
+    assert saved2["thresholds"]["queue_backlog_threshold"] == 50
+    assert saved2["channels"] == {"wecom_enabled": False, "webhook_enabled": False}
+    for bad in (
+        {"thresholds": {"satisfaction_min_rate": 1.5}},
+        {"thresholds": {"unknown_key": 1}},
+        {"channels": {"sms_enabled": True}},
+    ):
+        try:
+            await save_alert_settings(**bad)  # type: ignore[arg-type]
+            raise AssertionError("应校验失败")
+        except ValueError:
+            pass
+
+    # 静默窗口：设置/解除与过期校验
+    until = datetime.now(UTC) + timedelta(hours=1)
+    muted = await mute_alerts(until=until, reason="计划维护", actor_id=7)
+    assert muted["muted"] is True and muted["mute_reason"] == "计划维护"
+    try:
+        await mute_alerts(until=datetime.now(UTC) - timedelta(minutes=1))
+        raise AssertionError("过期时间应校验失败")
+    except ValueError:
+        pass
+    unmuted = await unmute_alerts(actor_id=7)
+    assert unmuted["muted"] is False and unmuted["mute_until"] is None
+
+    # 列表分页/类型筛选 + 趋势统计
+    a1 = await fire_alert(alert_type="queue_backlog", level="警告", title="积压", detail="1")
+    a2 = await fire_alert(alert_type="sync_lag", level="警告", title="延迟", detail="2")
+    await fire_alert(alert_type="queue_backlog", level="警告", title="积压", detail="3")
+    await resolve_alerts(alert_type="sync_lag", tenant_id=0)
+    paged = await list_alerts(tenant_id=tenants["t1"].id, limit=1, offset=1)
+    assert len(paged["items"]) == 1 and paged["offset"] == 1 and paged["total"] == 2
+    typed = await list_alerts(tenant_id=tenants["t1"].id, alert_type="sync_lag")
+    assert [i["alert_type"] for i in typed["items"]] == ["sync_lag"]
+    stats = await alert_stats(tenant_id=tenants["t1"].id, days=7)
+    assert len(stats["daily"]) == 7
+    assert stats["totals"]["fired"] == 2
+    assert stats["totals"]["resolved"] == 1
+    by_type = {b["alert_type"]: b for b in stats["by_type"]}
+    assert by_type["queue_backlog"]["open"] == 1 and by_type["sync_lag"]["resolved"] == 1
+    assert a1["id"] != a2["id"]
+
+
+async def test_alert_mute_skips_push_but_persists(
+    monkeypatch: pytest.MonkeyPatch, tenants  # type: ignore[no-untyped-def]
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.monitoring import alerts
+    from app.service.alert_svc import get_alert_settings, list_alerts, mute_alerts, unmute_alerts
+
+    posts: list[dict] = []
+
+    class _FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def __init__(self, *a, **kw) -> None:  # type: ignore[no-untyped-def]
+            pass
+
+        async def __aenter__(self):  # type: ignore[no-untyped-def]
+            return self
+
+        async def __aexit__(self, *a):  # type: ignore[no-untyped-def]
+            return False
+
+        async def post(self, url, json=None):  # type: ignore[no-untyped-def]
+            posts.append({"url": url, "json": json})
+            return _FakeResp()
+
+    monkeypatch.setattr(alerts.httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setattr(alerts.settings, "wecom_webhook_url", "https://wecom.example/hook")
+    monkeypatch.setattr(alerts.settings, "alert_webhook_url", "https://hook.example/alert")
+    monkeypatch.setattr(alerts.settings, "wecom_mention_mobiles", "13800000000,13900000000")
+
+    await mute_alerts(
+        until=datetime.now(UTC) + timedelta(hours=1), reason="演练", actor_id=1
+    )
+    assert (await get_alert_settings())["muted"] is True
+    delivered = await alerts.emit_alert(
+        "警告", "静默测试告警", "详情", dedup_key="mute_test", alert_type="mute_test"
+    )
+    assert delivered is False and posts == []
+    listed = await list_alerts(tenant_id=tenants["t1"].id, alert_type="mute_test")
+    assert listed["total"] == 1  # 静默期内仍落库计数
+
+    await unmute_alerts(actor_id=1)
+    delivered2 = await alerts.emit_alert(
+        "警告", "恢复推送测试", "详情", dedup_key="mute_test", alert_type="mute_test"
+    )
+    assert delivered2 is True
+    # 企微配置 @手机号 → text 消息携带 mentioned_mobile_list；通用 Webhook 同时下发
+    wecom_posts = [p for p in posts if p["url"] == "https://wecom.example/hook"]
+    generic_posts = [p for p in posts if p["url"] == "https://hook.example/alert"]
+    assert len(wecom_posts) == 1 and len(generic_posts) == 1
+    wecom = wecom_posts[0]["json"]
+    assert wecom["msgtype"] == "text"
+    assert wecom["text"]["mentioned_mobile_list"] == ["13800000000", "13900000000"]
+    assert generic_posts[0]["json"]["title"] == "恢复推送测试"
+
+    # 渠道开关：关闭企微后只走通用 Webhook
+    from app.service.alert_svc import save_alert_settings
+
+    await save_alert_settings(channels={"wecom_enabled": False}, actor_id=1)
+    posts.clear()
+    delivered3 = await alerts.emit_alert(
+        "警告", "仅通用 Webhook", "详情", dedup_key="webhook_only", alert_type="webhook_only"
+    )
+    assert delivered3 is True
+    assert [p["url"] for p in posts] == ["https://hook.example/alert"]
+
+
+async def test_admin_alert_settings_mute_stats_endpoints(client) -> None:  # type: ignore[no-untyped-def]
+    from app.db.session import AsyncSessionFactory
+    from app.db.tenant import without_tenant_filter
+    from app.models.audit import AuditLog
+    from sqlalchemy import select
+
+    got = await client.get("/api/v1/admin/alerts/settings")
+    assert got.status_code == 200
+    assert got.json()["thresholds"]["queue_backlog_threshold"] == 100
+
+    put = await client.put(
+        "/api/v1/admin/alerts/settings",
+        json={"thresholds": {"queue_backlog_threshold": 66}, "channels": {"wecom_enabled": False}},
+    )
+    assert put.status_code == 200
+    assert put.json()["thresholds"]["queue_backlog_threshold"] == 66
+    assert put.json()["channels"]["wecom_enabled"] is False
+    bad = await client.put(
+        "/api/v1/admin/alerts/settings", json={"thresholds": {"satisfaction_min_rate": 9}}
+    )
+    assert bad.status_code in (400, 422)
+    empty = await client.put("/api/v1/admin/alerts/settings", json={})
+    assert empty.status_code == 400
+
+    muted = await client.post(
+        "/api/v1/admin/alerts/mute", json={"minutes": 30, "reason": "发布演练"}
+    )
+    assert muted.status_code == 200 and muted.json()["muted"] is True
+    unmuted = await client.delete("/api/v1/admin/alerts/mute")
+    assert unmuted.status_code == 200 and unmuted.json()["muted"] is False
+
+    stats = await client.get("/api/v1/admin/alerts/stats", params={"days": 7})
+    assert stats.status_code == 200 and len(stats.json()["daily"]) == 7
+
+    stores = await client.get("/api/v1/admin/stores")
+    assert stores.status_code == 200 and "items" in stores.json()
+
+    with without_tenant_filter():
+        async with AsyncSessionFactory() as session:
+            actions = (
+                await session.execute(
+                    select(AuditLog.action).where(
+                        AuditLog.action.in_(
+                            ("alert.settings_update", "alert.mute", "alert.unmute")
+                        )
+                    )
+                )
+            ).scalars().all()
+    assert {"alert.settings_update", "alert.mute", "alert.unmute"} <= set(actions)
